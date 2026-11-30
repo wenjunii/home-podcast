@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -24,7 +25,9 @@ CREDENTIAL_FIELDS = {"api_key", "apikey", "access_token", "refresh_token", "clie
 
 
 def git(root, *args, input_data=None):
+    # Preserve empty config values after Python environment restores on Windows.
     result = subprocess.run(["git", "--literal-pathspecs", *args], cwd=root, input=input_data,
+        env=os.environ.copy(),
         capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode:
         raise ValueError("Git inspection failed; details suppressed")

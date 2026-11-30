@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,6 +18,7 @@ class PublicSyncTests(unittest.TestCase):
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=True,
+            env=os.environ.copy(),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
 
     def commit(self, message):
@@ -64,6 +66,19 @@ class PublicSyncTests(unittest.TestCase):
         self.write("scripts/example.py", "VALUE = 1\n");self.git("add", "scripts/example.py")
         result = audit(self.root)
         self.assertTrue(result["passed"]);self.assertEqual(result["blobs_scanned"], 1)
+
+    def test_git_config_with_an_empty_value_survives_environment_restore(self):
+        self.write("scripts/example.py", "VALUE = 1\n")
+        self.git("add", "--", "scripts/example.py")
+        override = {
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "recoveredHomes.fixture",
+            "GIT_CONFIG_VALUE_0": "",
+        }
+        with patch.dict(os.environ, override):
+            with patch.dict(os.environ, {"RECOVERED_HOMES_FIXTURE_PROBE": "temporary"}):
+                pass
+            self.assertTrue(audit(self.root)["passed"])
 
     def test_private_assets_blocked_even_if_force_staged(self):
         for name in ("work/bundle/latest.json", "narrations/story/adaptation.json", "data/full_exports/stories_en.md", "audio/file.wav", "podcast.40.toe"):

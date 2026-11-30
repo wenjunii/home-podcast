@@ -68,9 +68,28 @@ Before an explicitly requested public sync, run
 The gate checks Git blobs for private assets and recognizable credentials;
 neither command pushes or publishes anything.
 
-#### Prepare the .41 preflight code for the 5090, without syncing it
+#### Prepare the 5090 code handoff without syncing it
 
-On the sender, preview the reviewed three-file update from PR #26:
+To package the earlier .41 preflight and sender helper (PRs #26–#27) together
+with the edition-aware working-state update (PR #28), preview on the 3080:
+
+```powershell
+py -3.10 -B -m scripts.prepare_5090_code_handoff --label 5090-pr26-through-28-v2
+```
+
+The command uses the pinned merged commits already available locally. It
+checks the changed paths and patch hashes, and replays each step in a
+temporary Git index without changing your checkout or staging. Add `--apply`
+with the same fresh label to create three patches, a checksum manifest, and
+`START-HERE.md` under the ignored `work/cross-pc-prep-LABEL/` folder. An
+existing folder is never overwritten. It does not fetch, start software,
+transfer files, or include media, credentials or machine settings.
+
+Once the user authorizes the later sync, follow the generated guide on the
+5090: check its baseline, stage only missing patches in a separate review
+worktree, and preserve the existing receiver show and audio overlay.
+
+For **only PR #26**, the original single-patch sender command still works:
 
 ```powershell
 py -3.10 -B -m scripts.prepare_5090_preflight_handoff --label 5090-41-preflight-v2

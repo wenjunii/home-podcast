@@ -38,7 +38,7 @@ def require(condition, message):
         raise PreparationError(message)
 
 
-def local_git(root, *args):
+def local_git(root, *args, input_data=None, index_path=None):
     env = os.environ.copy()
     for name in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
                  "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS",
@@ -46,8 +46,11 @@ def local_git(root, *args):
         env.pop(name, None)
     # A missing object in a partial clone must not cause a lazy fetch.
     env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="", GIT_TERMINAL_PROMPT="0")
+    if index_path is not None:
+        env["GIT_INDEX_FILE"] = str(Path(index_path).absolute())
     result = subprocess.run(
-        ["git", "--no-replace-objects", *args], cwd=root, env=env,
+        ["git", "--no-replace-objects", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
+        cwd=root, env=env, input=input_data,
         check=False, capture_output=True, timeout=30,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -112,12 +115,12 @@ The existing 5090 overlay check remains
 """.encode()
 
 
-def write_bundle(target, patch):
+def write_new_bundle(target, files):
+    outputs = [(private.checked_path(target, name), data) for name, data in files]
     target.mkdir(parents=True, exist_ok=False)
     created = []
     try:
-        for name, data in ((PATCH_NAME, patch), (NOTE_NAME, handoff_note())):
-            path = target / name
+        for path, data in outputs:
             with path.open("xb") as stream:
                 created.append(path)
                 stream.write(data)
@@ -130,7 +133,11 @@ def write_bundle(target, patch):
         raise
 
 
-def prepare(root, label, *, apply=False):
+def write_bundle(target, patch):
+    write_new_bundle(target, ((PATCH_NAME, patch), (NOTE_NAME, handoff_note())))
+
+
+def new_bundle_target(root, label, filenames):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", label)
             and not private.SECRET.search(label.encode("ascii")), "Use a short, non-secret label.")
     root = Path(root).absolute()
@@ -139,8 +146,14 @@ def prepare(root, label, *, apply=False):
     require(not target.exists(), "The output already exists. Choose a new label; nothing overwritten.")
     top = local_git(root, "rev-parse", "--show-toplevel").decode("utf-8").strip()
     require(Path(top).resolve() == root.resolve(), "Use the sender's project checkout root.")
-    for name in (PATCH_NAME, NOTE_NAME):
+    for name in filenames:
+        private.safe_name(name)
         local_git(root, "check-ignore", "--quiet", "--", f"{relative}/{name}")
+    return root, relative, target
+
+
+def prepare(root, label, *, apply=False):
+    root, relative, target = new_bundle_target(root, label, (PATCH_NAME, NOTE_NAME))
     patch = approved_patch(root)
     if apply:
         write_bundle(target, patch)
