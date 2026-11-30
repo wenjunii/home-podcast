@@ -25,6 +25,9 @@ TOE_41 = "podcast.41.toe"
 EDITION_41 = "work/storytelling-real-december/approved-ambient-136-3080-2026-11-24"
 PLAYLIST_41 = EDITION_41 + "/playlist.json"
 MODE_41 = "approved-3080-41-playback"
+WORKING_40 = "latest-working-state-plus-approved-show"
+WORKING_41 = "latest-working-state-plus-approved-41-show"
+MODES_41 = (MODE_41, WORKING_41)
 RUNTIME_41 = (
     EDITION_41 + "/playlist_controls.py",
     "work/storytelling-real-december/expanded-playlist-136-3080-2026-10-30/offline_show_control_callbacks.py",
@@ -153,6 +156,17 @@ def _add_tree(root, selected, folder, suffixes, role):
             selected.setdefault(name, set()).add(role)
 
 
+def include_project_files(root, selected):
+    """Include the shared working code and configuration, not a Git archive."""
+    for folder in ("home_podcast", "scripts", "touchdesigner", "tests"):
+        _add_tree(root, selected, folder, {".py", ".ps1"}, "project_code")
+    for folder in ("config", "contracts", "prompts", "docs"):
+        _add_tree(root, selected, folder, TEXT, "configuration_or_documentation")
+    for name in ("AGENTS.md", "README.md", "LICENSE", "pyproject.toml", ".gitignore", ".gitattributes", "storytelling.real-december.json", "podcast.json"):
+        require(checked_path(root, name).is_file(), "Missing required file: " + name)
+        selected.setdefault(name, set()).add("project_configuration")
+
+
 def runtime_closure(root, seeds):
     """Follow literal project-root Python dependencies without executing code.
 
@@ -215,12 +229,7 @@ def build_selection(root, editable=True):
         add(name, "runtime_dependency")
     # Shared source is a working-tree snapshot, including uncommitted changes,
     # not a git archive of an older HEAD. No .git history or provider secrets.
-    for folder in ("home_podcast", "scripts", "touchdesigner", "tests"):
-        _add_tree(root, selected, folder, {".py", ".ps1"}, "project_code")
-    for folder in ("config", "contracts", "prompts", "docs"):
-        _add_tree(root, selected, folder, TEXT, "configuration_or_documentation")
-    for name in ("AGENTS.md", "README.md", "LICENSE", "pyproject.toml", ".gitignore", ".gitattributes", "storytelling.real-december.json", "podcast.json"):
-        add(name, "project_configuration")
+    include_project_files(root, selected)
     # Receipts are preserved as historical evidence. Their protected-input
     # inventories do NOT authorize exporting every legacy TOE or old cache.
     for folder in (EDITION, EDITION.replace("continuous-image-hold", "interpolated"), APPROVED):
@@ -377,12 +386,12 @@ def validate_manifest(body):
     require(isinstance(body, dict) and body.get("format") == FORMAT, "Unsupported package format")
     require(isinstance(body.get("metadata"), dict) and isinstance(body.get("files"), list) and body["files"], "Malformed manifest")
     meta = body["metadata"]
-    toe_41 = meta.get("toe") == TOE_41 or meta.get("selection_mode") == MODE_41
+    toe_41 = meta.get("toe") == TOE_41 or meta.get("selection_mode") in MODES_41
     if toe_41:
-        require(meta.get("toe") == TOE_41 and meta.get("selection_mode") == MODE_41
+        require(meta.get("toe") == TOE_41 and meta.get("selection_mode") in MODES_41
                 and meta.get("playlist") == PLAYLIST_41 and meta.get("stories") == 136
                 and meta.get("profile") == "3080_safe" and meta.get("editable") is False,
-                "The .41 native file is allowed only in a dedicated 3080 playback snapshot")
+                "The .41 native file is allowed only in a dedicated 3080 playback or working-state snapshot")
     selected_toe = TOE_41 if toe_41 else TOE
     seen = set()
     for entry in body["files"]:
@@ -486,14 +495,15 @@ def verify_bundle(bundle, snapshot=None):
     return dict(passed=True, snapshot=snapshot, files=len(body["files"]), unique_objects=len(unique), bytes=sum(e["size"] for e in body["files"]), network_calls=0)
 
 
-def export_bundle(root, bundle, body, apply=False):
-    validate_manifest(body)
+def inspect_export_destination(root, bundle, body, *, lock_held=False):
+    """Read-only scope and ownership guard shared by plan and publication."""
     root, bundle = Path(root).resolve(), Path(bundle).absolute()
     require(bundle != root and not root.is_relative_to(bundle), "Package cannot contain the source project")
     marker_path = checked_path(bundle, "private-handoff-package.json")
+    lock = checked_path(bundle, "handoff.lock")
+    require(lock_held or not lock.exists(), "Package is locked; inspect the existing export before continuing")
     marker = dict(format=FORMAT, allowed_bootstrap_sha256=[])
-    if bundle.exists() and any(bundle.iterdir()):
-        require(not checked_path(bundle, "handoff.lock").exists(), "Package is locked; inspect the existing export before continuing")
+    if bundle.exists() and any(child.name != lock.name for child in bundle.iterdir()):
         require(marker_path.is_file(), "Use an empty folder or an existing private handoff package")
         marker = read(marker_path)
         require(marker.get("format") == FORMAT and isinstance(marker.get("allowed_bootstrap_sha256"), list), "Invalid package marker")
@@ -501,14 +511,21 @@ def export_bundle(root, bundle, body, apply=False):
             previous_body, _ = load_bundle(bundle)
             old_mode = previous_body["metadata"].get("selection_mode")
             new_mode = body["metadata"].get("selection_mode")
-            if old_mode == MODE_41 or new_mode == MODE_41:
-                require(old_mode == new_mode, "Use a separate package folder for the .41 playback edition")
-            if old_mode == "latest-working-state-plus-approved-show":
-                require(body["metadata"].get("selection_mode") == "latest-working-state-plus-approved-show",
+            if old_mode in MODES_41 or new_mode in MODES_41:
+                require(old_mode == new_mode, "Use a separate package folder for each .41 handoff scope")
+            if old_mode == WORKING_40:
+                require(new_mode == WORKING_40,
                     "Cannot narrow a working-state package; use prepare_working_handoff or a separate 136-only package")
         launcher = checked_path(bundle, "handoff.py")
         if launcher.exists():
             require(sha(launcher) in marker["allowed_bootstrap_sha256"], "Standalone tool was locally edited; preserve it and use a new package folder")
+    return marker
+
+
+def export_bundle(root, bundle, body, apply=False):
+    validate_manifest(body)
+    root, bundle = Path(root).resolve(), Path(bundle).absolute()
+    inspect_export_destination(root, bundle, body)
     snapshot = digest_bytes(canonical(body))
     unique = {entry["sha256"]: entry for entry in body["files"]}
     pending = []
@@ -528,6 +545,8 @@ def export_bundle(root, bundle, body, apply=False):
     bundle.mkdir(parents=True, exist_ok=True)
     require(shutil.disk_usage(bundle).free > report["copy_bytes"] + 16*1024*1024, "Insufficient package disk space")
     with package_lock(bundle):
+        marker = inspect_export_destination(root, bundle, body, lock_held=True)
+        marker_path = checked_path(bundle, "private-handoff-package.json")
         bootstrap = next((e for e in body["files"] if e["path"] == "home_podcast/private_handoff.py"), None)
         if bootstrap and bootstrap["sha256"] not in marker["allowed_bootstrap_sha256"]:
             marker["allowed_bootstrap_sha256"].append(bootstrap["sha256"])
@@ -559,13 +578,13 @@ def import_bundle(bundle, target, snapshot=None, apply=False):
     resolved_target = target.resolve()
     require(resolved_target != bundle and not resolved_target.is_relative_to(bundle) and not bundle.is_relative_to(resolved_target), "Import target and package must not overlap")
     require(target != Path(target.anchor) and target.resolve() != Path.home().resolve(), "Use a dedicated project directory")
-    if body["metadata"].get("selection_mode") == MODE_41:
+    if body["metadata"].get("selection_mode") in MODES_41:
         # Check even unrelated native files, before an import creates anything.
         anchor = checked_path(target, TOE_41).parent
         require(not anchor.exists() or anchor.is_dir(), "Use a dedicated .41 project directory")
         if anchor.is_dir():
             require(not any(p.suffix.casefold() == ".toe" and p.name != TOE_41 for p in anchor.iterdir()),
-                    "Do not import the .41 playback snapshot into an existing native project directory")
+                    "Do not import a .41 snapshot into an existing native project directory")
     new = [];same = [];conflicts = []
     # A missing file whose ancestor is an existing file is also a conflict;
     # detect it before creating any directories or copying any payload.

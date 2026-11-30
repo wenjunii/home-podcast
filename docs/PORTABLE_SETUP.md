@@ -8,6 +8,10 @@ Use [the three-PC guide](PC_HANDOFF.md) for its read-only plan, explicit
 The latest working scope includes all local adaptation records (415 at the
 November 10 preparation) plus working source/review/planning state and the
 approved **136-story** show. Transport does not approve pending records.
+Use `--edition 3080-41` with its own working-state package folder for the
+approved `.41` reference and latest soundscapes. Use `--edition 3080-40`
+(the default) for the legacy working-state scope. The preview shows what is
+included, excluded and reused before any payload is copied.
 
 The 3080 is the stated authoritative DATA source. The other PCs still need
 fresh-folder staging, comparison and a controlled merge; their native TOE,
@@ -20,6 +24,8 @@ historical audio are excluded. Private media/packages never belong on GitHub.
 The narrower workflow below is preserved for the approved 136-story edition.
 Choose a separate bundle for it: a narrow export cannot replace a broader
 working-state package's latest pointer. All immutable snapshots remain intact.
+The `.41` connector rebinder supports either scope in an isolated `.41`
+import; it does not update an existing 4090/5090 project.
 
 ## RTX 5090 receiver with the .41 audio overlay
 
