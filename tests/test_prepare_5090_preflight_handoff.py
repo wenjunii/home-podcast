@@ -1,4 +1,5 @@
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -34,6 +35,7 @@ class HandoffTests(unittest.TestCase):
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=True,
+                              env=os.environ.copy(),
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
 
     def write(self, name, text):
