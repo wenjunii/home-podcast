@@ -1,6 +1,7 @@
 """Rebase the imported approved 3080 .41 in TD2025.32820, never save/start.
 
-Use this for a fresh import of --edition 3080-41, not a 4090/5090 migration.
+Use this only in an isolated fresh import of --edition 3080-41, not an
+existing 4090/5090 installation or a migration of its native project.
 The local mirror made before this exporter has its own START-HERE instructions.
 """
 import hashlib
@@ -14,6 +15,7 @@ import sys
 TOE = "podcast.41.toe"
 EDITION = "work/storytelling-real-december/approved-ambient-136-3080-2026-11-24"
 PLAYLIST = EDITION + "/playlist.json"
+IMPORT_MODES = ("approved-3080-41-playback", "latest-working-state-plus-approved-41-show")
 
 
 def saved_root(saved, relative=PLAYLIST):
@@ -44,9 +46,9 @@ def replace_root(text, old, new):
 def _verified_snapshot(root):
     receipt = json.loads((root / "private-handoff-receipt.json").read_text(encoding="utf-8"))
     meta = receipt["metadata"]
-    if (meta.get("toe"), meta.get("playlist"), meta.get("profile"), meta.get("selection_mode")) != (
-            TOE, PLAYLIST, "3080_safe", "approved-3080-41-playback"):
-        raise RuntimeError("Use a fresh import of the dedicated .41 playback snapshot")
+    if ((meta.get("toe"), meta.get("playlist"), meta.get("profile")) != (TOE, PLAYLIST, "3080_safe")
+            or meta.get("selection_mode") not in IMPORT_MODES):
+        raise RuntimeError("Use a fresh import of a dedicated .41 snapshot")
     body = dict(format=receipt["format"], metadata=meta, files=receipt["files"])
     raw = (json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
     if hashlib.sha256(raw).hexdigest() != receipt["snapshot"]:

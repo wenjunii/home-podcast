@@ -30,12 +30,15 @@ The system is designed around three promises:
 ### Local-first operation; GitHub optional
 
 For the latest 3080 working data PLUS the approved show, use
-`python -m scripts.prepare_working_handoff --bundle PATH --label LABEL`.
-It plans read-only; add `--apply` to freeze a versioned transfer. This includes
-all current adaptation records (415 at the November 10 preparation), working
-source/planning/review state and two portable catalogue SQL snapshots, while
-keeping the approved 136-story `.40` playback scope unchanged. Pending/held
-records remain pending/held. See [the repeatable three-PC handoff](docs/PC_HANDOFF.md).
+`python -m scripts.prepare_working_handoff --edition 3080-41 --bundle PATH --label LABEL`.
+Use a new private package folder for `.41` working state. Choose `3080-40`
+for the legacy working-state package; omitting `--edition` still selects `.40`.
+The read-only preview shows the selected 136-story show, included file counts,
+excluded Git review folders and verified object reuse. Add `--list-files`
+for exact selected paths. After reviewing the plan, `--apply` freezes the
+transfer; `--expect-snapshot SHA256` pins it to the preview. Both editions
+preserve current working sources, adaptations, reviews and catalogue SQL.
+Pending/held records stay pending/held. See [the three-PC handoff](docs/PC_HANDOFF.md).
 
 `python -m scripts.private_handoff` remains the narrower approved-136-only
 exporter and the common verify/import tool. Its editable scope includes
@@ -48,8 +51,9 @@ media generation or Git commit is involved.
 
 For the newer **.41 playback-only show**, opt in with
 `python -m scripts.private_handoff plan --edition 3080-41`. Use a separate
-private package folder. The existing working-state handoff still pairs its
-data with the .40 reference; it does not upgrade receiver projects.
+private package folder from either working-state edition. A `.41` working-state
+package adds working data and code to the approved full-show files, without
+copying obsolete individual WAVs or upgrading a receiver project.
 See [the .41 backup and restore steps](docs/PORTABLE_SETUP.md#private-playback-handoff-podcast41toe).
 
 Keep the package private: it contains the selected licensed TOE and personal

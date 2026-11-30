@@ -6,12 +6,37 @@ mirror or an automatic merge of another machine's project.
 
 ## Prepare on the 3080
 
-Use an explicit checkpoint label. The default is a **read-only plan**, including
-consistent catalogue reads and a RAM-only SQL reconstruction test:
+Choose the playback reference and an explicit checkpoint label. For current
+working data plus the approved `.41` show, use a separate private package
+folder. Do not reuse the `.40` working-state folder, the `.41` playback-only
+folder, or the existing `.41` mirror. Preview first:
 
 ```powershell
-py -3.10 -m scripts.prepare_working_handoff --bundle .\work\private-handoffs\december-136-3080 --label 3080-2026-11-10-sync
-py -3.10 -m scripts.prepare_working_handoff --bundle .\work\private-handoffs\december-136-3080 --label 3080-2026-11-10-sync --apply
+$bundle = '.\work\private-handoffs\december-136-3080-41-working'
+$label = '3080-41-v1'
+py -3.10 -B -m scripts.prepare_working_handoff --edition 3080-41 --bundle $bundle --label $label
+```
+
+For the legacy edition, use `--edition 3080-40` and the existing `.40`
+working-state package folder (e.g. `work/private-handoffs/december-136-3080`).
+An omitted edition still defaults to `.40`. A newer tool can verify and stage
+old immutable snapshots; adding the exclusion does not prune old objects or
+remove any files from an already created snapshot.
+
+The **read-only preview** checks selected file hashes, credential patterns and
+reconstruction of both catalogue exports in RAM. Review the chosen TOE and
+playlist, included counts (roles can overlap), skipped Git review roots and
+copy vs. reuse estimates. `copy_bytes` counts new unique payload objects;
+the manifest and readable notes are separate. Add `--list-files` to list each
+selected path and whether its object already exists. Treat that list as private.
+Skipped directory roots are not traversed or copied; their descendants are
+not included in the skip counts.
+
+When ready, use the same edition, package and label. Paste the preview's
+`snapshot` in place of `PREVIEW_SHA256` to refuse a different plan:
+
+```powershell
+py -3.10 -B -m scripts.prepare_working_handoff --edition 3080-41 --bundle $bundle --label $label --expect-snapshot PREVIEW_SHA256 --apply
 ```
 
 Replace the example label for the next update. A label freezes one exact source
@@ -23,10 +48,12 @@ The optional `--source-commit HEX` records a local provenance
 hint only; the command does not run Git and always snapshots working files.
 Content hashes, not the commit hint, identify the transferred bytes.
 
-The broader command includes:
+Both working-state editions include:
 
-- The approved 136-story `.40` show: three audio modes, three 619-scene prompt
-  paths, 2,862 captions, approved per-story media and native/runtime helpers.
+- The selected approved 136-story show: three audio modes, three 619-scene
+  prompt paths, 2,862 captions and the native/runtime helpers. `.40` also
+  retains its existing approved per-story media. `.41` uses the three checked
+  full-show WAVs; it does not pull in individual legacy story WAVs.
 - All current adaptation records (415 at the November 10 preparation), source,
   planning, analysis, review, editorial-exclusion and textual series/podcast
   state. Pending and held records do not become approved by being transported.
@@ -35,8 +62,9 @@ The broader command includes:
   an existing receiver database. Raw live SQLite databases are not copied.
 
 Historical takes, auditions, obsolete playlist audio, other TOE/TOX versions,
-models, environments, installed tools, credentials, Git history, active runtime
-bundles and worker locks are excluded. Their originals remain on the sender.
+models, environments, installed tools, credentials, Git history, `work/git-review-*`
+checkouts, active runtime bundles and worker locks are excluded. Their originals
+remain on the sender.
 This is not a complete historical-media backup. Textual records may refer to
 excluded historical media. Source capture timestamps remain capture times.
 
@@ -81,8 +109,8 @@ private storage and compare the snapshot with the sender's readiness report.
    preserve receiver-only changes and machine-specific configuration until
    explicitly reconciled. Do not assume absence means deletion.
 4. Plan a controlled merge and a new numbered native project. Keep the old
-   version. The `.40` rebinder is 3080-edition-specific: do not run it on an
-   existing 4090/5090 project. Do not open/rebind the incoming TOE until its
+   version. The `.40` and `.41` rebinders are 3080-edition-specific: do not run
+   them on an existing 4090/5090 project. Do not open/rebind the incoming TOE until its
    local paths and renderer compatibility have been reviewed. Keep live
    variations off until separately enabled. Receiver-native testing is still
    required; no other-PC test is implied by sender verification.

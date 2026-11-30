@@ -33,7 +33,8 @@ class WorkingHandoffTests(unittest.TestCase):
         def selection(root, editable=True):
             names = ("home_podcast/private_handoff.py", w.GUIDE, "audio/approved.wav")
             return ({name: {"fixture"} for name in names}, {"audio/approved.wav": h.sha(self.root / "audio/approved.wav")},
-                {"stories": 1, "profile": "3080_safe", "editable": True})
+                {"stories": 1, "profile": "3080_safe", "editable": True, "toe": h.TOE,
+                    "playlist": h.EDITION + "/playlist.json"})
         mocked = patch.object(h, "build_selection", side_effect=selection)
         mocked.start()
         self.addCleanup(mocked.stop)
@@ -44,14 +45,18 @@ class WorkingHandoffTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
-    def run_prepare(self, label="fixture-v1", apply=False):
-        return w.prepare(self.root, self.bundle, label, apply)
+    def run_prepare(self, label="fixture-v1", apply=False, **options):
+        return w.prepare(self.root, self.bundle, label, apply, **options)
 
     def test_default_is_read_only_and_catalogues_stay_unchanged(self):
         before = {p.relative_to(self.root).as_posix(): h.sha(p) for p in self.root.rglob("*") if p.is_file()}
-        result = self.run_prepare()
+        result = self.run_prepare(list_files=True)
         self.assertEqual(result["writes"], 0)
         self.assertEqual(result["adaptation_records"], 2)
+        self.assertEqual(result["playback_reference"], h.TOE)
+        self.assertEqual(result["selection_mode"], h.WORKING_40)
+        self.assertEqual(result["included_files_by_role"]["frozen_sender_state"], 3)
+        self.assertEqual({row["object_status"] for row in result["file_inventory"]}, {"new"})
         self.assertFalse(self.bundle.exists())
         self.assertFalse((self.root / w.STATE).exists())
         after = {p.relative_to(self.root).as_posix(): h.sha(p) for p in self.root.rglob("*") if p.is_file()}
@@ -79,9 +84,33 @@ class WorkingHandoffTests(unittest.TestCase):
 
     def test_unchanged_checkpoint_reuses_all_objects(self):
         first = self.run_prepare(apply=True)
-        second = self.run_prepare(apply=True)
+        second = self.run_prepare(list_files=True)
         self.assertEqual(first["snapshot"], second["snapshot"])
         self.assertEqual((second["new_objects"], second["copy_bytes"]), (0, 0))
+        self.assertEqual(second["reused_objects"], second["unique_objects"])
+        self.assertEqual({row["object_status"] for row in second["file_inventory"]}, {"reused"})
+        self.assertEqual(self.run_prepare(apply=True)["snapshot"], first["snapshot"])
+
+    def test_preview_lists_paths_but_counts_duplicate_content_once(self):
+        baseline = self.run_prepare()
+        source = self.root / "work/planning/job.json"
+        self.write("work/planning/job-copy.json", source.read_bytes())
+        report = self.run_prepare(list_files=True)
+        self.assertEqual(report["files"], len(report["file_inventory"]))
+        self.assertEqual(report["files"], baseline["files"] + 1)
+        self.assertEqual(report["unique_objects"], baseline["unique_objects"])
+        self.assertEqual(report["copy_bytes"], baseline["copy_bytes"])
+        self.assertEqual(report["payload_bytes"], baseline["payload_bytes"] + source.stat().st_size)
+
+    def test_apply_can_pin_preview_before_writing(self):
+        preview = self.run_prepare()
+        self.write("work/planning/job.json", b'{"job":"changed after review"}')
+        with self.assertRaisesRegex(h.HandoffError, "Preview snapshot changed"):
+            self.run_prepare(apply=True, expect_snapshot=preview["snapshot"])
+        self.assertFalse(self.bundle.exists())
+        self.assertFalse((self.root / w.STATE).exists())
+        current = self.run_prepare()
+        self.assertEqual(self.run_prepare(apply=True, expect_snapshot=current["snapshot"])["snapshot"], current["snapshot"])
 
     def test_same_label_cannot_freeze_changed_data(self):
         first = self.run_prepare(apply=True)
@@ -113,6 +142,19 @@ class WorkingHandoffTests(unittest.TestCase):
         self.assertFalse(names.intersection(omitted))
         self.assertIn("narrations/real-december/two/adaptation.json", names)
         self.assertEqual(json.loads((self.root / "narrations/real-december/two/adaptation.json").read_bytes())["status"], "held")
+
+    def test_git_review_checkouts_are_pruned_before_content_is_read(self):
+        first = self.run_prepare()
+        paths = ["work/git-review-branch/.git", "work/git-review-branch/sub/invalid.json",
+            "work/GIT-REVIEW-leftovers/stale.json"]
+        for name in paths:
+            self.write(name, b"not JSON; must not be read")
+        second = self.run_prepare(list_files=True)
+        self.assertEqual(second["snapshot"], first["snapshot"])
+        self.assertEqual(second["files"], first["files"])
+        self.assertEqual(set(second["skipped_during_text_scan"]["git_review_roots"]),
+            {"work/git-review-branch", "work/GIT-REVIEW-leftovers"})
+        self.assertTrue(all((self.root / name).exists() for name in paths))
 
     def test_missing_catalogue_is_a_hold_not_an_empty_substitute(self):
         (self.root / "data/catalog.sqlite3").unlink()
