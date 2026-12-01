@@ -218,6 +218,26 @@ demonstrated on a disposable `.41` copy with **2025.33230**, not the
 **2025.32820** production build. Keep the approved `.40`/`.41` files and
 the separate 5090 and shared MCP settings as they are.
 
+#### Rebuild the private story index and sampler cue data
+
+Keep the review workbook and its accompanying `story-index-and-sampler.json`
+local. To preview a rebuild, pass that JSON from the storytelling work
+folder and choose a fresh label:
+
+```powershell
+py -3.10 -B -m scripts.build_41_story_index --editorial PATH --label 41-story-index-v2
+```
+
+The script uses the saved theme choices and story IDs, rechecks their
+source evidence, and recalculates the 10–15 minute draft using full approved
+recordings and one-second gaps. It verifies the three visual clocks and both
+caption exports. Use the separate .41 preflight above to rehash the full WAVs.
+Add `--apply` to write a new private JSON under
+`work/storytelling-real-december/audience-index/LABEL/`. It will not overwrite
+an existing label. The result is still a cue sheet for review; it does not
+rewrite the workbook, create media, or install anything in TouchDesigner.
+Do not publish the generated data or the workbook.
+
 ### Preserved 3080 136-story continuous-image edition (.40)
 
 Open **`podcast.40.toe`** in TouchDesigner **2025.32820** on the RTX 3080.
