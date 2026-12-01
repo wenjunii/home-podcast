@@ -1,4 +1,4 @@
-"""Prepare the pinned PR #26–#28 code handoff locally for later 5090 staging.
+"""Prepare a pinned code handoff on the 3080 for later 5090 staging.
 
 No fetch, receiver contact, native project changes or transfer. The preview
 replays the patches in a disposable Git index and writes no checkpoint.
@@ -6,7 +6,7 @@ replays the patches in a disposable Git index and writes no checkpoint.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import Path
@@ -15,13 +15,21 @@ import sys
 import tempfile
 
 from home_podcast import private_handoff as private
-from scripts import prepare_5090_preflight_handoff as preflight
+from scripts import check_public_sync, prepare_5090_preflight_handoff as preflight
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = preflight.BASE
 NOTE_NAME = preflight.NOTE_NAME
 MANIFEST_NAME = "manifest.json"
 FORMAT = "recovered-homes-5090-code-handoff-v1"
+SERIES = ("26-28", "28-30")
+PR_SUMMARIES = {
+    26: "3080-only .41 preflight",
+    27: "preflight handoff helper",
+    28: "edition-aware private working-state handoff",
+    29: "repeatable code handoff helper",
+    30: "private .41 story index and draft sampler builder",
+}
 
 
 @dataclass(frozen=True)
@@ -61,11 +69,66 @@ REVIEWED_PATCHES = (
 )
 
 
-def checked_patches(root):
+RECENT_PATCHES = (
+    replace(REVIEWED_PATCHES[-1], filename="01-pr28-working-handoff-editions.patch"),
+    ReviewedPatch(
+        29, "6ec553ec4a63067efab8c3b0479c835298da5470",
+        "02-pr29-repeatable-5090-code-handoff.patch",
+        "a00ebcd2c632e3d8f652bfc44a1134d2e57d12f8c2d18392fc6ef89bd1d34a8f",
+        (("M", "README.md"), ("M", "scripts/check_public_sync.py"),
+         ("A", "scripts/prepare_5090_code_handoff.py"), ("M", "scripts/prepare_5090_preflight_handoff.py"),
+         ("A", "tests/test_prepare_5090_code_handoff.py"), ("M", "tests/test_prepare_5090_preflight_handoff.py"),
+         ("M", "tests/test_public_sync.py")),
+    ),
+    ReviewedPatch(
+        30, "bc7536b9651d85a9a1b2226c01f7eeb0a96a3375",
+        "03-pr30-41-story-index-sampler.patch",
+        "bd19b1205452046b946d5a03e2e5dbfed868e74cd1809ad2e1d29f262381f01b",
+        (("M", "README.md"), ("A", "scripts/build_41_story_index.py"),
+         ("A", "tests/test_build_41_story_index.py")),
+    ),
+)
+
+
+def verify_patch_text(data):
+    # Code can contain the literal marker; hunk lines have a +, - or space prefix.
+    binary_header = any(line == b"GIT binary patch" or line.startswith(b"Binary files ")
+                        for line in data.splitlines())
+    preflight.require(not binary_header and b"\0" not in data and not private.SECRET.search(data),
+                      "Unexpected credential pattern or binary patch; contents suppressed.")
+    data.decode("utf-8", "strict")
+
+
+def verify_changed_blobs(root, commit, paths):
+    """Check complete changed files too, including lines absent from a patch."""
+    entries = preflight.local_git(root, "ls-tree", "-z", "-l", commit, "--", *paths)
+    seen = set()
+    for row in entries.split(b"\0"):
+        if not row:
+            continue
+        header, raw_name = row.split(b"\t", 1)
+        mode, kind, oid, size = header.split()
+        name = raw_name.decode("utf-8", "strict")
+        preflight.require(name in paths and name not in seen and check_public_sync.allowed_path(name)
+                          and Path(name).suffix in {".py", ".md"}
+                          and mode in {b"100644", b"100755"} and kind == b"blob"
+                          and size.isdigit() and int(size) <= 5 * 1024 * 1024,
+                          "Unexpected non-source or oversized file in a reviewed commit.")
+        data = preflight.local_git(root, "cat-file", "blob", oid.decode("ascii"))
+        preflight.require(len(data) == int(size) and b"\0" not in data
+                          and not check_public_sync.SECRET.search(data),
+                          "Invalid source blob or credential-shaped content; contents suppressed.")
+        data.decode("utf-8", "strict")
+        seen.add(name)
+    preflight.require(seen == set(paths), "The source blob audit did not cover all reviewed paths.")
+
+
+def checked_patches(root, *, base=None, reviewed_patches=None):
     """Read only explicit, content-pinned merged commits, never working files."""
-    base = BASE
+    base = BASE if base is None else base
+    reviewed_patches = REVIEWED_PATCHES if reviewed_patches is None else reviewed_patches
     payloads = []
-    for reviewed in REVIEWED_PATCHES:
+    for reviewed in reviewed_patches:
         result = reviewed.merged
         parents = preflight.local_git(root, "rev-list", "--parents", "-n", "1", result)
         preflight.require(parents.decode("ascii").split() == [result, base],
@@ -78,11 +141,10 @@ def checked_patches(root):
         paths = [private.safe_name(name) for _, name in reviewed.changes]
         preflight.local_git(root, "diff", "--check", base, result, "--", *paths)
         data = preflight.local_git(root, "diff", *preflight.DIFF_OPTIONS, base, result, "--", *paths)
-        preflight.require(not private.SECRET.search(data) and b"GIT binary patch" not in data,
-                          "Unexpected credential pattern or binary patch; contents suppressed.")
-        data.decode("utf-8", "strict")
+        verify_patch_text(data)
         digest = hashlib.sha256(data).hexdigest()
         preflight.require(digest == reviewed.sha256, "A patch differs from the pinned reviewed bytes.")
+        verify_changed_blobs(root, result, paths)
         tree = preflight.local_git(root, "rev-parse", "--verify", result + "^{tree}")
         payloads.append(({
             "pull_request": reviewed.pr, "file": reviewed.filename, "base": base,
@@ -93,11 +155,11 @@ def checked_patches(root):
     return payloads
 
 
-def verify_replay(root, payloads):
+def verify_replay(root, payloads, *, base=None):
     """Check the entire series without touching the live Git index or checkout."""
     with tempfile.TemporaryDirectory(prefix="recovered-homes-patch-replay-") as folder:
         index = Path(folder) / "handoff.index"
-        preflight.local_git(root, "read-tree", BASE, index_path=index)
+        preflight.local_git(root, "read-tree", BASE if base is None else base, index_path=index)
         for record, data in payloads:
             preflight.local_git(root, "apply", "--cached", "--check", "--whitespace=error", "-",
                                 input_data=data, index_path=index)
@@ -116,16 +178,34 @@ def handoff_note(manifest):
     ]
     rows.append(f"| `{manifest['target']}` | Nothing to stage. |")
     table = "\n".join(rows)
+    summary = ", ".join(f"#{record['pull_request']} ({PR_SUMMARIES[record['pull_request']]})"
+                        for record in patches)
+    prerequisites = manifest.get("optional_prerequisites")
+    fallback = ""
+    if prerequisites:
+        older = prerequisites["patches"]
+        rows = [
+            f"- From `{record['base']}`, first stage "
+            + ", ".join(f"`{item['file']}`" for item in older[i:]) + "."
+            for i, record in enumerate(older)
+        ]
+        fallback = (
+            "If your exact baseline is older, use only the missing prerequisite patches "
+            "from the separate `26-28` bundle:\n\n" + "\n".join(rows) + "\n\n"
+            "Verify their checksums and trees against `optional_prerequisites` in the "
+            "manifest. Then use this bundle for #28 onward; do not apply #28 twice. "
+            "If a prerequisite is missing, stop and ask for the earlier package.\n\n"
+        )
     return f"""# Later 5090 sync: reviewed code only
 
 Prepared locally on the 3080. Wait for the user to authorize transfer and
 receiver work. This is not a show, working-state, or audio export.
 
-The patches are PR #26 (3080-only .41 preflight), #27 (sender helper for
-that preflight), and #28 (edition-aware working-state handoff). The SHA-256,
-size, permitted paths and expected merged tree for each are in
+Included PRs: {summary}. The SHA-256, size, permitted paths and expected
+merged tree for each are in
 [manifest.json](manifest.json). Verify them against the sender's receipt.
-No media, TOEs, credentials, configuration overrides or model files belong here.
+No media, TOEs, credentials, private story or sampler data, configuration
+overrides or model files belong here.
 
 Inspect the receiver checkout without edits. Use its full commit ID:
 
@@ -133,7 +213,7 @@ Inspect the receiver checkout without edits. Use its full commit ID:
 | --- | --- |
 {table}
 
-A different commit may already include the changes. Compare the scoped
+{fallback}A different commit may already include the changes. Compare the scoped
 files and hunks first; report overlaps or unknown changes before applying.
 Preserve all receiver-specific edits, including README and AGENTS. Do not
 pull, reset, or force a patch over the working checkout.
@@ -153,26 +233,40 @@ requested, is `py -3.10 -B -m touchdesigner.verify_5090_audio_overlay`.
 """.encode("utf-8")
 
 
-def prepare(root, label, *, apply=False):
-    names = (*[p.filename for p in REVIEWED_PATCHES], NOTE_NAME, MANIFEST_NAME)
+def prepare(root, label, *, apply=False, series="26-28"):
+    preflight.require(series in SERIES, "Choose a reviewed PR series.")
+    recent = series == "28-30"
+    base = REVIEWED_PATCHES[1].merged if recent else BASE
+    selection = RECENT_PATCHES if recent else REVIEWED_PATCHES
+    names = (*[p.filename for p in selection], NOTE_NAME, MANIFEST_NAME)
     root, relative, target = preflight.new_bundle_target(root, label, names)
-    payloads = checked_patches(root)
-    verify_replay(root, payloads)
+    payloads = checked_patches(root, base=base, reviewed_patches=selection)
+    verify_replay(root, payloads, base=base)
     patches = [record for record, _ in payloads]
     manifest = {
-        "format": FORMAT, "base": BASE, "target": patches[-1]["merged_commit"],
+        "format": FORMAT, "series": series, "base": base, "target": patches[-1]["merged_commit"],
         "unique_paths": len({path for record in patches for path in record["paths"]}),
         "patches": patches, "preparation_status": "local_only_not_transferred",
         "verification": {
             "isolated_index_replay": "matched_each_merged_tree",
             "credential_pattern_scan": "passed", "patch_digests": "matched_pinned_bytes",
+            "code_blobs_scanned": sum(len(record["paths"]) for record in patches),
         },
         "receiver_contacted": False, "native_changes": 0, "github_writes": 0,
     }
+    if recent:
+        older = checked_patches(root, reviewed_patches=REVIEWED_PATCHES[:2])
+        verify_replay(root, older + payloads)
+        manifest["optional_prerequisites"] = {
+            "series": "26-28", "patches": [record for record, _ in older],
+        }
+        manifest["verification"]["prerequisite_replay"] = "matched_each_merged_tree"
+    guide = handoff_note(manifest)
+    manifest["guide_sha256"] = hashlib.sha256(guide).hexdigest()
     receipt = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
     if apply:
         files = [(record["file"], data) for record, data in payloads]
-        files.extend(((NOTE_NAME, handoff_note(manifest)), (MANIFEST_NAME, receipt)))
+        files.extend(((NOTE_NAME, guide), (MANIFEST_NAME, receipt)))
         preflight.write_new_bundle(target, files)
     return {
         **manifest, "apply": apply, "bundle": relative, "network_calls": 0,
@@ -184,11 +278,13 @@ def prepare(root, label, *, apply=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="Local sender checkout")
+    parser.add_argument("--series", choices=SERIES, default="26-28",
+                        help="Reviewed inclusive PR range (default: 26-28)")
     parser.add_argument("--label", required=True, help="Fresh label for a private code-only handoff")
     parser.add_argument("--apply", action="store_true", help="Write the five local files; never transfer")
     args = parser.parse_args(argv)
     try:
-        print(json.dumps(prepare(args.root, args.label, apply=args.apply), indent=2))
+        print(json.dumps(prepare(args.root, args.label, apply=args.apply, series=args.series), indent=2))
     except preflight.PreparationError as error:
         print(f"Code handoff not prepared: {error}", file=sys.stderr)
         return 2

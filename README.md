@@ -70,24 +70,29 @@ neither command pushes or publishes anything.
 
 #### Prepare the 5090 code handoff without syncing it
 
-To package the earlier .41 preflight and sender helper (PRs #26–#27) together
-with the edition-aware working-state update (PR #28), preview on the 3080:
+To rebuild the latest three-update handoff on the 3080, preview PRs #28–#30:
 
 ```powershell
-py -3.10 -B -m scripts.prepare_5090_code_handoff --label 5090-pr26-through-28-v2
+py -3.10 -B -m scripts.prepare_5090_code_handoff --series 28-30 --label 5090-pr28-through-30-v2
 ```
 
-The command uses the pinned merged commits already available locally. It
-checks the changed paths and patch hashes, and replays each step in a
+This packages the edition-aware working-state handoff, the repeatable code
+handoff helper, and the private .41 story-index and draft-sampler builder.
+It uses only pinned merged commits already available locally, checks the
+changed paths, code blobs and patch hashes, and replays each step in a
 temporary Git index without changing your checkout or staging. Add `--apply`
 with the same fresh label to create three patches, a checksum manifest, and
 `START-HERE.md` under the ignored `work/cross-pc-prep-LABEL/` folder. An
 existing folder is never overwritten. It does not fetch, start software,
-transfer files, or include media, credentials or machine settings.
+transfer files, or include media, credentials, machine settings, or the
+private story index, workbook, and sampler cue data.
 
-Once the user authorizes the later sync, follow the generated guide on the
-5090: check its baseline, stage only missing patches in a separate review
-worktree, and preserve the existing receiver show and audio overlay.
+The manifest also verifies the #26–#27 prerequisites for older receiver
+baselines. Those patches are **not** included in the #28–#30 package. To
+rebuild the earlier bundle, use `--series 26-28` (the default) and a fresh
+label. Once the user authorizes the later sync, follow `START-HERE.md` on
+the 5090: stage only missing patches in a separate review worktree and
+preserve the existing receiver show and audio overlay.
 
 For **only PR #26**, the original single-patch sender command still works:
 
