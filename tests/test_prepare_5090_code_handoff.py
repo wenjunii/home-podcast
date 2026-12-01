@@ -26,20 +26,10 @@ class CodeHandoffTests(unittest.TestCase):
         self.trees = []
         reviewed = []
         parent = base
-        for index, pr in enumerate((26, 27, 28), 1):
-            name = f"scripts/change_{pr}.py"
-            self.write(name, f"# Approved fixture {pr}\n")
-            self.write("README.md", f"Reviewed through {pr}.\n")
-            result = self.commit(f"Reviewed update {pr}")
-            data = self.git("diff", *preflight.DIFF_OPTIONS, parent, result, "--")
-            filename = f"{index:02d}-pr{pr}.patch"
-            reviewed.append(handoff.ReviewedPatch(
-                pr, result, filename, hashlib.sha256(data).hexdigest(),
-                (("M", "README.md"), ("A", name)),
-            ))
-            self.patches[filename] = data
-            self.trees.append(self.git("rev-parse", result + "^{tree}").decode("ascii").strip())
-            parent = result
+        for pr in (26, 27, 28):
+            entry = self.add_reviewed_patch(pr, parent)
+            reviewed.append(entry)
+            parent = entry.merged
         self.reviewed = tuple(reviewed)
         bindings = patch.multiple(handoff, BASE=base, REVIEWED_PATCHES=self.reviewed)
         bindings.start()
@@ -58,6 +48,20 @@ class CodeHandoffTests(unittest.TestCase):
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                  "commit", "-qm", message)
         return self.git("rev-parse", "HEAD").decode("ascii").strip()
+
+    def add_reviewed_patch(self, pr, parent, source=None):
+        name = f"scripts/change_{pr}.py"
+        self.write(name, source if source is not None else f"# Approved fixture {pr}\n")
+        self.write("README.md", f"Reviewed through {pr}.\n")
+        result = self.commit(f"Reviewed update {pr}")
+        data = self.git("diff", *preflight.DIFF_OPTIONS, parent, result, "--")
+        filename = f"{len(self.patches) + 1:02d}-pr{pr}.patch"
+        self.patches[filename] = data
+        self.trees.append(self.git("rev-parse", result + "^{tree}").decode("ascii").strip())
+        return handoff.ReviewedPatch(
+            pr, result, filename, hashlib.sha256(data).hexdigest(),
+            (("M", "README.md"), ("A", name)),
+        )
 
     def test_preview_checks_all_trees_without_touching_worktree_or_indexes(self):
         self.write("README.md", "Staged sender-only notes.\n")
@@ -100,6 +104,52 @@ class CodeHandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(preflight.PreparationError, "already exists"):
             handoff.prepare(self.root, "fixture-bundle", apply=True)
         self.assertEqual({item.name: item.read_bytes() for item in target.iterdir()}, payload)
+
+    def test_recent_series_checks_earlier_baselines_without_exporting_prerequisites(self):
+        pr29 = self.add_reviewed_patch(29, self.reviewed[-1].merged, 'marker = b"GIT binary patch"\n')
+        pr30 = self.add_reviewed_patch(30, pr29.merged)
+        recent = (self.reviewed[-1], pr29, pr30)
+        with patch.object(handoff, "RECENT_PATCHES", recent):
+            result = handoff.prepare(self.root, "fixture-recent", series="28-30", apply=True)
+        self.assertEqual(result["base"], self.reviewed[1].merged)
+        self.assertEqual(result["target"], pr30.merged)
+        self.assertEqual([item["pull_request"] for item in result["patches"]], [28, 29, 30])
+        self.assertEqual([item["expected_tree"] for item in result["patches"]], self.trees[2:])
+        older = result["optional_prerequisites"]
+        self.assertEqual(older["series"], "26-28")
+        self.assertEqual([item["pull_request"] for item in older["patches"]], [26, 27])
+        self.assertEqual([item["expected_tree"] for item in older["patches"]], self.trees[:2])
+        self.assertEqual(result["verification"]["prerequisite_replay"], "matched_each_merged_tree")
+        self.assertEqual(result["verification"]["code_blobs_scanned"], 6)
+        folder = self.root / result["bundle"]
+        self.assertEqual({path.name for path in folder.iterdir()},
+                         {handoff.NOTE_NAME, handoff.MANIFEST_NAME, *(pr.filename for pr in recent)})
+        for pr in recent:
+            self.assertEqual((folder / pr.filename).read_bytes(), self.patches[pr.filename])
+        guide = (folder / handoff.NOTE_NAME).read_bytes()
+        self.assertEqual(hashlib.sha256(guide).hexdigest(), result["guide_sha256"])
+        self.assertIn(b"do not apply #28 twice", guide)
+        self.assertIn(self.reviewed[0].filename.encode(), guide)
+        self.assertEqual(self.git("status", "--porcelain"), b"")
+
+    def test_real_binary_headers_are_rejected(self):
+        for header in (b"GIT binary patch", b"Binary files a/file and b/file differ"):
+            with self.subTest(header=header), self.assertRaisesRegex(preflight.PreparationError, "binary patch"):
+                handoff.verify_patch_text(b"diff --git a/file b/file\n" + header + b"\n")
+
+    def test_committed_blob_scan_checks_lines_omitted_from_diff(self):
+        prefix = "sk" + "-" + "synthetic" * 4 + "\n" + "Unchanged fixture.\n" * 6
+        self.write("README.md", prefix + "Before.\n")
+        base = self.commit("Fixture with a synthetic credential-shaped string")
+        self.write("README.md", prefix + "After.\n")
+        head = self.commit("Change only the last line")
+        data = self.git("diff", *preflight.DIFF_OPTIONS, base, head, "--", "README.md")
+        handoff.verify_patch_text(data)
+        item = handoff.ReviewedPatch(
+            30, head, "fixture.patch", hashlib.sha256(data).hexdigest(), (("M", "README.md"),),
+        )
+        with self.assertRaisesRegex(preflight.PreparationError, "contents suppressed"):
+            handoff.checked_patches(self.root, base=base, reviewed_patches=(item,))
 
     def test_scope_or_digest_mismatch_fails_before_creating_output(self):
         first, *rest = self.reviewed
