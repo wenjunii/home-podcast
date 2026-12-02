@@ -70,29 +70,31 @@ neither command pushes or publishes anything.
 
 #### Prepare the 5090 code handoff without syncing it
 
-To rebuild the latest three-update handoff on the 3080, preview PRs #28–#30:
+To rebuild the latest four-update handoff on the 3080, preview PRs #29–#32:
 
 ```powershell
-py -3.10 -B -m scripts.prepare_5090_code_handoff --series 28-30 --label 5090-pr28-through-30-v2
+py -3.10 -B -m scripts.prepare_5090_code_handoff --series 29-32 --label 5090-pr29-through-32-v2
 ```
 
-This packages the edition-aware working-state handoff, the repeatable code
-handoff helper, and the private .41 story-index and draft-sampler builder.
+This packages the sender-side handoff helpers, the private .41 story-index
+builder, and the rehearsal and separate 3080 sampler builders. The .41
+builders are included as code, not instructions to run them on the 5090.
 It uses only pinned merged commits already available locally, checks the
 changed paths, code blobs and patch hashes, and replays each step in a
 temporary Git index without changing your checkout or staging. Add `--apply`
-with the same fresh label to create three patches, a checksum manifest, and
+with the same fresh label to create four patches, a checksum manifest, and
 `START-HERE.md` under the ignored `work/cross-pc-prep-LABEL/` folder. An
 existing folder is never overwritten. It does not fetch, start software,
 transfer files, or include media, credentials, machine settings, or the
 private story index, workbook, and sampler cue data.
 
-The manifest also verifies the #26–#27 prerequisites for older receiver
-baselines. Those patches are **not** included in the #28–#30 package. To
-rebuild the earlier bundle, use `--series 26-28` (the default) and a fresh
-label. Once the user authorizes the later sync, follow `START-HERE.md` on
-the 5090: stage only missing patches in a separate review worktree and
-preserve the existing receiver show and audio overlay.
+The manifest verifies the #26–#28 prerequisites for older receiver
+baselines, but those patches are **not** included in the #29–#32 package.
+The earlier `--series 26-28` (default) and `--series 28-30` options still
+work with a fresh label. Once the user authorizes the later sync, follow
+`START-HERE.md`: check the exact receiver baseline and stage only missing
+patches in a separate review worktree. If the #28–#30 bundle was already
+applied, don't repeat #29 or #30. Preserve the live 5090 show and audio overlay.
 
 For **only PR #26**, the original single-patch sender command still works:
 

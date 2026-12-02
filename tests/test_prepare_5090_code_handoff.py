@@ -132,6 +132,39 @@ class CodeHandoffTests(unittest.TestCase):
         self.assertIn(self.reviewed[0].filename.encode(), guide)
         self.assertEqual(self.git("status", "--porcelain"), b"")
 
+    def test_sampler_series_exports_four_patches_with_verified_earlier_baselines(self):
+        parent = self.reviewed[-1].merged
+        builds = []
+        for number in (29, 30, 31, 32):
+            entry = self.add_reviewed_patch(number, parent)
+            builds.append(entry)
+            parent = entry.merged
+        with patch.object(handoff, "SAMPLER_PATCHES", tuple(builds)):
+            result = handoff.prepare(self.root, "fixture-sampler", series="29-32", apply=True)
+
+        self.assertEqual(result["base"], self.reviewed[-1].merged)
+        self.assertEqual(result["target"], builds[-1].merged)
+        self.assertEqual([row["pull_request"] for row in result["patches"]], [29, 30, 31, 32])
+        self.assertEqual([row["expected_tree"] for row in result["patches"]], self.trees[3:])
+        prerequisites = result["optional_prerequisites"]
+        self.assertEqual(prerequisites["series"], "26-28")
+        self.assertEqual([row["pull_request"] for row in prerequisites["patches"]], [26, 27, 28])
+        self.assertEqual([row["expected_tree"] for row in prerequisites["patches"]], self.trees[:3])
+        self.assertEqual(result["verification"]["prerequisite_replay"], "matched_each_merged_tree")
+        self.assertEqual(result["local_files_written"], 6)
+        self.assertEqual(result["network_calls"], 0)
+        self.assertFalse(result["receiver_contacted"])
+        folder = self.root / result["bundle"]
+        self.assertEqual({path.name for path in folder.iterdir()},
+                         {handoff.NOTE_NAME, handoff.MANIFEST_NAME, *(item.filename for item in builds)})
+        for item in builds:
+            self.assertEqual((folder / item.filename).read_bytes(), self.patches[item.filename])
+        guide = (folder / handoff.NOTE_NAME).read_text(encoding="utf-8")
+        self.assertIn(f"| `{builds[1].merged}` | `{builds[2].filename}`, `{builds[3].filename}` |", guide)
+        self.assertIn("do not apply #29 or #30 again", guide)
+        self.assertIn("sampler builders in #32 are 3080-only", guide)
+        self.assertEqual(self.git("status", "--porcelain"), b"")
+
     def test_real_binary_headers_are_rejected(self):
         for header in (b"GIT binary patch", b"Binary files a/file and b/file differ"):
             with self.subTest(header=header), self.assertRaisesRegex(preflight.PreparationError, "binary patch"):

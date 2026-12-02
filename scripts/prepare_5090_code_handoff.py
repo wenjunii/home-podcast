@@ -22,13 +22,15 @@ BASE = preflight.BASE
 NOTE_NAME = preflight.NOTE_NAME
 MANIFEST_NAME = "manifest.json"
 FORMAT = "recovered-homes-5090-code-handoff-v1"
-SERIES = ("26-28", "28-30")
+SERIES = ("26-28", "28-30", "29-32")
 PR_SUMMARIES = {
     26: "3080-only .41 preflight",
     27: "preflight handoff helper",
     28: "edition-aware private working-state handoff",
     29: "repeatable code handoff helper",
     30: "private .41 story index and draft sampler builder",
+    31: "repeatable #28–#30 code handoff",
+    32: "private rehearsal and separate 3080-only sampler builders",
 }
 
 
@@ -86,6 +88,28 @@ RECENT_PATCHES = (
         "bd19b1205452046b946d5a03e2e5dbfed868e74cd1809ad2e1d29f262381f01b",
         (("M", "README.md"), ("A", "scripts/build_41_story_index.py"),
          ("A", "tests/test_build_41_story_index.py")),
+    ),
+)
+
+
+SAMPLER_PATCHES = (
+    replace(RECENT_PATCHES[1], filename="01-pr29-repeatable-5090-code-handoff.patch"),
+    replace(RECENT_PATCHES[2], filename="02-pr30-41-story-index-sampler.patch"),
+    ReviewedPatch(
+        31, "65f5f728100769c5e45d0a14b7342d29636ded7e",
+        "03-pr31-repeatable-pr28-through-30.patch",
+        "aed0422c2ce723cfab9b879ba3aea24dda41dacd59fcc1d2a30247196c21b2d7",
+        (("M", "README.md"), ("M", "scripts/prepare_5090_code_handoff.py"),
+         ("M", "tests/test_prepare_5090_code_handoff.py")),
+    ),
+    ReviewedPatch(
+        32, "3b1d9c166b82aadbbc7e52799acb6c15f87222cb",
+        "04-pr32-private-41-sampler-build.patch",
+        "d895614b1a27ac4e9eae13379945827f41425b3d753b88d4a16059edaa258f20",
+        (("M", "README.md"), ("A", "scripts/prepare_41_sampler_native.py"),
+         ("A", "scripts/prepare_41_sampler_review.py"), ("A", "scripts/sampler_41_archive.py"),
+         ("A", "scripts/sampler_41_assets.py"), ("A", "scripts/sampler_41_player.py"),
+         ("A", "tests/test_prepare_41_sampler.py"), ("A", "touchdesigner/sampler_41_sequencer.py")),
     ),
 )
 
@@ -184,6 +208,7 @@ def handoff_note(manifest):
     fallback = ""
     if prerequisites:
         older = prerequisites["patches"]
+        start = patches[0]["pull_request"]
         rows = [
             f"- From `{record['base']}`, first stage "
             + ", ".join(f"`{item['file']}`" for item in older[i:]) + "."
@@ -193,8 +218,16 @@ def handoff_note(manifest):
             "If your exact baseline is older, use only the missing prerequisite patches "
             "from the separate `26-28` bundle:\n\n" + "\n".join(rows) + "\n\n"
             "Verify their checksums and trees against `optional_prerequisites` in the "
-            "manifest. Then use this bundle for #28 onward; do not apply #28 twice. "
+            f"manifest. Then use this bundle for #{start} onward; do not apply #{start} twice. "
             "If a prerequisite is missing, stop and ask for the earlier package.\n\n"
+        )
+    if manifest["series"] == "29-32":
+        fallback += (
+            "The #28–#30 bundle overlaps this one. If you used it, use the exact "
+            "post-#30 baseline in the table; do not apply #29 or #30 again.\n\n"
+            "The sampler builders in #32 are 3080-only. Review their code or fixture "
+            "tests, but do not build or install the .41 sampler on the 5090 as part "
+            "of this code handoff.\n\n"
         )
     return f"""# Later 5090 sync: reviewed code only
 
@@ -235,9 +268,12 @@ requested, is `py -3.10 -B -m touchdesigner.verify_5090_audio_overlay`.
 
 def prepare(root, label, *, apply=False, series="26-28"):
     preflight.require(series in SERIES, "Choose a reviewed PR series.")
-    recent = series == "28-30"
-    base = REVIEWED_PATCHES[1].merged if recent else BASE
-    selection = RECENT_PATCHES if recent else REVIEWED_PATCHES
+    prefix, selection = {
+        "26-28": ((), REVIEWED_PATCHES),
+        "28-30": (REVIEWED_PATCHES[:2], RECENT_PATCHES),
+        "29-32": (REVIEWED_PATCHES, SAMPLER_PATCHES),
+    }[series]
+    base = prefix[-1].merged if prefix else BASE
     names = (*[p.filename for p in selection], NOTE_NAME, MANIFEST_NAME)
     root, relative, target = preflight.new_bundle_target(root, label, names)
     payloads = checked_patches(root, base=base, reviewed_patches=selection)
@@ -254,8 +290,8 @@ def prepare(root, label, *, apply=False, series="26-28"):
         },
         "receiver_contacted": False, "native_changes": 0, "github_writes": 0,
     }
-    if recent:
-        older = checked_patches(root, reviewed_patches=REVIEWED_PATCHES[:2])
+    if prefix:
+        older = checked_patches(root, reviewed_patches=prefix)
         verify_replay(root, older + payloads)
         manifest["optional_prerequisites"] = {
             "series": "26-28", "patches": [record for record, _ in older],
@@ -281,7 +317,7 @@ def main(argv=None):
     parser.add_argument("--series", choices=SERIES, default="26-28",
                         help="Reviewed inclusive PR range (default: 26-28)")
     parser.add_argument("--label", required=True, help="Fresh label for a private code-only handoff")
-    parser.add_argument("--apply", action="store_true", help="Write the five local files; never transfer")
+    parser.add_argument("--apply", action="store_true", help="Write a fresh local bundle; never transfer")
     args = parser.parse_args(argv)
     try:
         print(json.dumps(prepare(args.root, args.label, apply=args.apply, series=args.series), indent=2))
