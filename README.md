@@ -243,6 +243,40 @@ an existing label. The result is still a cue sheet for review; it does not
 rewrite the workbook, create media, or install anything in TouchDesigner.
 Do not publish the generated data or the workbook.
 
+#### Build a private listening rehearsal and separate TouchDesigner sampler
+
+With the approved .41 assets and cached FFmpeg already on the 3080, preview
+the rehearsal from the private cue JSON:
+
+```powershell
+py -3.10 -B -m scripts.prepare_41_sampler_review --editorial PATH --label sampler-review-v2
+```
+
+Add `--apply` to write a fresh ignored folder under
+`work/storytelling-real-december/audience-index/`. Open its `index.html`
+locally for chapter jumps, synced captions, and three lossless audio modes.
+The tracks use full approved takes and one-second gaps, with no trailing
+silence. The preview and build do not generate or upload media.
+
+For the current nine-story **What We Carry Home** edition, preview the
+separate 3080 native build against the same cue JSON and saved rehearsal:
+
+```powershell
+py -3.10 -B -m scripts.prepare_41_sampler_native --editorial PATH --review-label sampler-review-v2 --label sampler-native-v2
+```
+
+After genuine listening approval for that exact package, repeat with
+`--apply --approved-review-sha256 SHA256`, using the preview's
+`review_receipt_sha256`. The build independently compares the listened
+audio to the approved .41 PCM and retimes the existing prompts and captions.
+It makes a new paused .toe with the installed **2025.32820** offline tools,
+and checks the native archive and scene/story/loop timing. Keep the resulting
+folder at its original path. Live visual review remains separate.
+
+Both commands default to no-write previews and refuse existing destinations.
+They leave .40, .41, the 5090, and the previous reviews intact. Do not
+commit or publish any generated cue data, audio, captions, or .toe files.
+
 ### Preserved 3080 136-story continuous-image edition (.40)
 
 Open **`podcast.40.toe`** in TouchDesigner **2025.32820** on the RTX 3080.
