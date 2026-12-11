@@ -36,11 +36,11 @@ def check_review(root, editorial, review_label):
             and receipt["status"] == "draft_listening_review" and not receipt["playback_installation"]
             and receipt["draft_cue_sheet_sha256"] == cue_sha
             and receipt["approved_playlist_sha256"] == show.PLAYLIST_SHA
-            and receipt["duration_ms"] == player["duration_ms"] == 831_040
-            and receipt["stories"] == len(slices) == 9
-            and receipt["captions"] == len(player["captions"]) == 199
-            and receipt["one_second_silent_gaps"] == 8 and receipt["trailing_gap_ms"] == 0,
-            "Use the exact reviewed nine-story .41 rehearsal and matching cue sheet.")
+            and receipt["duration_ms"] == player["duration_ms"]
+            and receipt["stories"] == len(slices) == len(player["chapters"])
+            and receipt["captions"] == len(player["captions"])
+            and receipt["one_second_silent_gaps"] == len(slices) - 1 and receipt["trailing_gap_ms"] == 0,
+            "Use the exact reviewed .41 rehearsal and matching cue sheet.")
     require(private.sha(show.asset(root, rehearsal + "/index.html", "listened player")) == receipt["index_sha256"]
             and set(receipt["audio"]) == set(TRACKS), "The listened player or its track list changed.")
     for kind, track in receipt["audio"].items():
@@ -81,7 +81,8 @@ def edition_stories(parent, sampler):
         rows.append({**original, "number": number, "start_ms": elapsed, "content_end_ms": cue["set_out_ms"],
                      "end_ms": end, "duration_ms": end - elapsed, "gap_after_ms": gap})
         elapsed = end
-    require(len(rows) == 9 and elapsed == sampler["duration_ms"] == 831_040,
+    require(len(rows) >= 2 and len({row["narration_id"] for row in rows}) == len(rows)
+            and elapsed == sampler["duration_ms"],
             "The sampler duration or scope differs from the listening review.")
     return rows, by_id
 
@@ -198,8 +199,15 @@ def assemble(root, staging, folder, verified):
         carried = [{**carry_template, "start_ms": scene["end_ms"], "end_ms": next_start}
                    for scene, next_start in zip(scenes, [s["start_ms"] for s in scenes[1:]] + [manifest["duration_ms"]])
                    if scene["end_ms"] < next_start]
+        selected_ids = {story["narration_id"] for story in stories}
+        inventory = {
+            "stories": receipt["stories"], "duration_ms": receipt["duration_ms"],
+            "scenes": sum(scene["narration_id"] in selected_ids for scene in source["scenes"]),
+            "captions": receipt["captions"],
+        }
         plan = {**source, "episode_id": "what-we-carry-home-s01", "duration_ms": manifest["duration_ms"],
                 "playlist_stories": stories, "scenes": scenes, "captions": captions,
+                "sampler_inventory": inventory,
                 "visual_carry_intervals": carried, "abstract_transition_intervals": [],
                 "abstract_transition_ms": 0, "audio_file": manifest["audio"]["voices_only"],
                 "soundscape_audio_file": manifest["audio"]["soundscape_only"],
@@ -208,7 +216,7 @@ def assemble(root, staging, folder, verified):
                 "sequencer_module": folder + "/sampler_sequencer.py"}
         if plan["master_track"] == source["audio_file"]:
             plan["master_track"] = plan["audio_file"]
-        require(len(scenes) == 45 and len(captions) == receipt["captions"] == 199,
+        require(len(scenes) == inventory["scenes"] and len(captions) == inventory["captions"],
                 "The retimed scene and caption inventory changed.")
         file = f"{name}-visual-scenes.json"
         blob = json_bytes(plan)

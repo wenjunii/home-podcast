@@ -118,7 +118,8 @@ class PrivateSamplerTests(unittest.TestCase):
             duration, gap = (92_000, 1000) if number < 9 else (87_040, 0)
             end = at + duration + gap
             plan["playlist_stories"].append({"number": number, "narration_id": key, "start_ms": at,
-                "end_ms": end, "content_end_ms": end - gap, "gap_after_ms": gap, "narration_duration_ms": duration})
+                "end_ms": end, "content_end_ms": end - gap, "gap_after_ms": gap,
+                "duration_ms": duration + gap, "narration_duration_ms": duration})
             for i in range(5):
                 start = at + i * 5000
                 plan["scenes"].append({"narration_id": key, "scene_id": f"{key}--{i}", "start_ms": start,
@@ -131,6 +132,7 @@ class PrivateSamplerTests(unittest.TestCase):
                 plan["captions"].append({"caption_id": f"{key}--c{i}", "start_ms": start,
                                          "end_ms": start + 500, "text": "Fixture caption"})
             at = end
+        plan["sampler_inventory"] = {"stories": 9, "scenes": 45, "captions": 199, "duration_ms": at}
         seq = PodcastSequencer(plan)
         layers = lambda ms: {p.scene_id for p in seq.at(ms, crossfade_ms=3000).prompt_layers}
         self.assertEqual(layers(92_999), {"s1--4"})
@@ -142,6 +144,23 @@ class PrivateSamplerTests(unittest.TestCase):
         self.assertEqual(layers(500), {"s9--4", "s1--0"})
         seq.loop_enabled = False
         self.assertEqual(layers(500), {"s1--0"})
+        # The same native helper and sequencer accept a different reviewed
+        # size. The last story has no extra one-second gap in either edition.
+        plan["playlist_stories"] = short_stories = plan["playlist_stories"][:3]
+        short_stories[-1]["end_ms"] = short_stories[-1]["content_end_ms"]
+        short_stories[-1]["gap_after_ms"] = 0
+        short_stories[-1]["duration_ms"] -= 1000
+        plan["duration_ms"] = short_stories[-1]["end_ms"]
+        plan["scenes"] = plan["scenes"][:15]
+        plan["captions"] = plan["captions"][:66]
+        plan["visual_carry_intervals"] = plan["visual_carry_intervals"][:3]
+        plan["visual_carry_intervals"][-1]["end_ms"] = plan["duration_ms"]
+        with self.assertRaisesRegex(ValueError, "cue inventory"):
+            PodcastSequencer(plan)
+        plan["sampler_inventory"] = {"stories": 3, "scenes": 15, "captions": 66, "duration_ms": 278_000}
+        shortened = PodcastSequencer(plan)
+        self.assertEqual(shortened.duration_ms, 278_000)
+        self.assertEqual(shortened.navigate(0, -1), 186_000)
         plan["scenes"][0]["material_gates"] = [{"not_before_ms": 1}]
         with self.assertRaisesRegex(ValueError, "spoken cue"):
             PodcastSequencer(plan)

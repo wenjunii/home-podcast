@@ -4,12 +4,10 @@ from __future__ import annotations
 import argparse
 import importlib.util
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
-import wave
 
-from scripts.prepare_41_sampler_review import ROOT, index, json_bytes, new_file, output_target, private, require, show
+from scripts.prepare_41_sampler_review import ROOT, json_bytes, new_file, output_target, private, require, show
 from scripts.sampler_41_assets import TOE, assemble, check_review, gate_approval
 from scripts.sampler_41_archive import write_native
 
@@ -26,15 +24,16 @@ def source_ids(frame):
     return {layer.scene_id for layer in frame.prompt_layers}
 
 
-def clock_audit(staging, plans):
+def clock_audit(staging, manifest, plans):
     sequencer_path = staging / "sampler_sequencer.py"
-    new_file(sequencer_path, (ROOT / "touchdesigner/sampler_41_sequencer.py").read_bytes())
     module = load_module("rh_sampler_clock_audit", sequencer_path)
     results = {}
     for name in plans:
         seq = module.PodcastSequencer.from_path(staging / f"{name}-visual-scenes.json")
         scenes, stories = seq.scenes, seq.stories
-        require(len(stories) == 9 and seq.duration_ms == 831_040 and seq.output_opacity_at(0) == 1.0
+        entry = manifest["plans"][name]
+        require(stories == manifest["stories"] and len(stories) == manifest["story_count"]
+                and seq.duration_ms == manifest["duration_ms"] and seq.output_opacity_at(0) == 1.0
                 and source_ids(seq.at(0)) == {scenes[0]["scene_id"]}, "The sampler must start cold with its first cue.")
         counts = {"scene_joins": 0, "story_joins": 0, "gaps": 0, "captions": 0}
         for previous, scene in zip(scenes, scenes[1:]):
@@ -82,7 +81,8 @@ def clock_audit(staging, plans):
         first_scene = next(s for s in scenes if s["start_ms"] == stories[1]["start_ms"])
         require(first_join.crossfade_ms == min(15_000, first_scene["duration_ms"] // 2),
                 "Long interpolation does not respect the scene-duration safety cap.")
-        require(counts == {"scene_joins": 36, "story_joins": 8, "gaps": 8, "captions": 199},
+        require(counts == {"scene_joins": entry["scenes"] - len(stories), "story_joins": len(stories) - 1,
+                           "gaps": len(stories) - 1, "captions": entry["captions"]},
                 "The full scene, story or caption inventory was not exercised.")
         results[name] = {**counts, "loop_join": True, "navigation_and_fade_controls": True}
         print(f"Verified {name} runtime sequence and its joins.", flush=True)
@@ -99,14 +99,14 @@ playback check.
 
 The project opens paused at story 1 with **Balanced** visuals and
 **Narration + Ambient** selected. In Show Control, use **Play**, the
-nine-story **Jump to Story** menu, or **Previous Story** / **Next Story**.
+{story_count}-story **Jump to Story** menu, or **Previous Story** / **Next Story**.
 The three audio and three visual options are the same as in .41. Captions
-follow the 13:51.040 sampler clock; the VTT and SRT are included.
+follow the {duration} sampler clock; the VTT and SRT are included.
 
-The eight one-second silences match the listened rehearsal. They retain
+The {gaps} one-second silences match the listened rehearsal. They retain
 the outgoing image until the next opening begins; the story and loop fades
 use the existing post-onset interpolation controls. No extra silence is
-added after story 9. Try the story 9 to story 1 wrap with **Loop Playlist**
+added after the last story. Try the last-to-first wrap with **Loop Playlist**
 on, or turn it off to hold at the end. Use only your selected renderer
 for the later visual rehearsal; never start both.
 
@@ -142,15 +142,20 @@ def prepare(root, editorial, review_label, label, *, approved_review_sha=None, a
         manifest, plans, audio = assemble(root, staging, folder, verified)
         for plan in plans.values():
             show.asset(root, plan["controller_module"], "approved .41 controller")
-        tests = clock_audit(staging, plans)
+        new_file(staging / "sampler_sequencer.py", (ROOT / "touchdesigner/sampler_41_sequencer.py").read_bytes())
+        tests = clock_audit(staging, manifest, plans)
         native = write_native(root, staging, target, manifest)
         report = {
-            **summary, "one_second_story_gaps": 8, "trailing_audio_gap_ms": 0,
-            "audio": audio, "scenes_per_path": 45, "captions": manifest["plans"]["balanced"]["captions"],
+            **summary, "one_second_story_gaps": manifest["story_count"] - 1, "trailing_audio_gap_ms": 0,
+            "audio": audio, "scenes_per_path": manifest["plans"]["balanced"]["scenes"],
+            "captions": manifest["plans"]["balanced"]["captions"],
             "playlist_sha256": private.sha(staging / "playlist.json"),
+            "sequencer_sha256": private.sha(staging / "sampler_sequencer.py"),
             "native": native, "runtime_clock_audit": tests, "native_source_projects_unchanged": True,
         }
-        new_file(staging / "START-HERE.md", GUIDE.encode("utf-8"))
+        guide = GUIDE.format(story_count=manifest["story_count"], gaps=report["one_second_story_gaps"],
+                             duration=show.timestamp(manifest["duration_ms"], "."))
+        new_file(staging / "START-HERE.md", guide.encode("utf-8"))
         new_file(staging / "verification.json", json_bytes(report))
         require(not target.exists(), "A sampler folder already exists; did not overwrite it.")
         staging.rename(target)
