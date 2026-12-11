@@ -260,8 +260,9 @@ locally for chapter jumps, synced captions, and three lossless audio modes.
 The tracks use full approved takes and one-second gaps, with no trailing
 silence. The preview and build do not generate or upload media.
 
-For the current nine-story **What We Carry Home** edition, preview the
-separate 3080 native build against the same cue JSON and saved rehearsal:
+For **What We Carry Home** or a future approved themed sampler, preview the
+separate 3080 native build against the same cue JSON and saved rehearsal.
+The clock, story menu, and scene and caption counts come from that edition:
 
 ```powershell
 py -3.10 -B -m scripts.prepare_41_sampler_native --editorial PATH --review-label sampler-review-v2 --label sampler-native-v2
@@ -278,6 +279,27 @@ folder at its original path. Live visual review remains separate.
 Both commands default to no-write previews and refuse existing destinations.
 They leave .40, .41, the 5090, and the previous reviews intact. Do not
 commit or publish any generated cue data, audio, captions, or .toe files.
+
+#### Rehearse scene, story, and loop transitions on the 3080
+
+Make an isolated rehearsal copy from a built, listening-approved sampler:
+
+```powershell
+py -3.10 -B -m scripts.prepare_41_sampler_rehearsal --native-label what-we-carry-home-touchdesigner-v1 --label sampler-transition-rehearsal
+```
+
+Add `--apply` to create the new, paused `what-we-carry-home-r01.toe` and its
+`START-HERE.md` in the new private folder. It shares the source sampler's
+approved media without copying or modifying it. In **Show Control → Playlist
+→ Jump to Story** select one of the three **Rehearsal** bookmarks, then press
+**Play**. Each excerpt pauses about four seconds after its join. The loop
+bookmark enables **Loop Playlist**.
+
+The sampler's `status_out` DAT shows the locked audio clock, scene, blend
+progress, and passive output TOP cook observations. A cook does not prove that
+new pixels arrived or that the image follows the current prompt. Keep both
+renderers stopped for the first pass. For the later live visual check, start
+only the selected renderer. Neither builder starts TouchDesigner or a server.
 
 ### Preserved 3080 136-story continuous-image edition (.40)
 

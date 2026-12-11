@@ -1,4 +1,4 @@
-"""Nine-story 3080 sampler only; preserves .41's post-onset image interpolation."""
+"""Approved 3080 samplers only; preserves .41's post-onset image interpolation."""
 from __future__ import annotations
 
 import importlib.util
@@ -18,15 +18,19 @@ spec.loader.exec_module(base)
 class PodcastSequencer(base.PodcastSequencer):
     def __init__(self, plan):
         if (plan.get("episode_id") != "what-we-carry-home-s01"
-                or plan.get("duration_ms") != 831_040
-                or len(plan.get("playlist_stories", [])) != 9
                 or plan.get("project_variant") != "3080"
                 or plan.get("story_transition_policy") != "continuous_post_onset_crossfade"
                 or plan.get("hold_visual_gaps_edition") is not True
                 or plan.get("all_join_interpolation_edition") is not True
                 or plan.get("five_second_opening_edition") is not True
                 or plan.get("prompt_policy", {}).get("minimum_scene_duration_ms") != 5000):
-            raise ValueError("Use only the approved nine-story 3080 sampler.")
+            raise ValueError("Use only an approved 3080 sampler.")
+        inventory = plan.get("sampler_inventory")
+        if not isinstance(inventory, dict) or inventory != {
+            "stories": len(plan["playlist_stories"]), "duration_ms": plan["duration_ms"],
+            "scenes": len(plan["scenes"]), "captions": len(plan["captions"]),
+        } or inventory["stories"] < 2:
+            raise ValueError("Unexpected sampler cue inventory.")
         self.story_crossfade_override_ms = None
         self.loop_carry_enabled = False
         self.loop_enabled = True
@@ -35,10 +39,8 @@ class PodcastSequencer(base.PodcastSequencer):
             i for i, scene in enumerate(self.scenes) if i
             and scene["narration_id"] != self.scenes[i - 1]["narration_id"]
         }
-        if len(self.scenes) != 45 or len(self.captions) != 199:
-            raise ValueError("Unexpected sampler cue inventory.")
         by_story = {story["narration_id"]: story for story in self.stories}
-        if len(by_story) != 9:
+        if len(by_story) != len(self.stories):
             raise ValueError("Repeated sampler story.")
         for index, story in enumerate(self.stories, 1):
             first = next((scene for scene in self.scenes if scene["narration_id"] == story["narration_id"]), None)

@@ -74,22 +74,58 @@ def quote_label(text):
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def new_menu(text, titles):
-    matcher = re.compile(r"(?m)^(\d+ Storychoice [^\r\n]+? Playlist 4097) 136 (story1 [^\r\n]+) 29$")
+def replace_story_menu(text, old_count, choices):
+    matcher = re.compile(r"(?m)^(\d+ Storychoice [^\r\n]+? Playlist 4097) "
+                         + str(old_count) + r" (story1 [^\r\n]+) 29$")
     matches = list(matcher.finditer(text))
     require(len(matches) == 1, "Could not isolate the original story menu.")
     tokens = shlex.split(matches[0][2])
-    require(tokens[::2] == [f"story{i}" for i in range(1, 137)] and len(tokens) == 272,
-            "Existing story menu does not match the approved .41 scope.")
-    labels = [f"{i:03d}. {title}" for i, title in enumerate(titles, 1)]
-    fields = " ".join(f"story{i} {quote_label(label)}" for i, label in enumerate(labels, 1))
+    require(tokens[::2] == [f"story{i}" for i in range(1, old_count + 1)] and len(tokens) == 2 * old_count,
+            "Existing story menu does not match its approved scope.")
+    names, labels = map(list, zip(*choices))
+    require(len(set(names)) == len(names) and all(re.fullmatch(r"[a-z][a-z0-9_]*", name) for name in names),
+            "Invalid native menu item name.")
+    fields = " ".join(f"{key} {quote_label(label)}" for key, label in choices)
     replacement = f"{matches[0][1]} {len(labels)} {fields} 29"
-    require(shlex.split(replacement)[17:-1:2] == [f"story{i}" for i in range(1, len(labels) + 1)]
-            and shlex.split(replacement)[18:-1:2] == labels, "Retimed story menu did not roundtrip.")
+    parsed = shlex.split(replacement)
+    require(parsed[17:-1:2] == names and parsed[18:-1:2] == labels, "Retimed story menu did not roundtrip.")
     return matcher.sub(lambda _: replacement, text)
 
 
+def story_choices(stories):
+    return [(f"story{i}", f"{i:03d}. {story['title']}") for i, story in enumerate(stories, 1)]
+
+
+def new_menu(text, titles):
+    return replace_story_menu(text, 136, story_choices([{"title": title} for title in titles]))
+
+
+def roundtrip(tree, toc, paths, collapsed, check, destination):
+    expected = {name: private.sha(path) for name, path in paths.items()}
+    scratch = collapsed.parent.resolve()
+    candidate_tree = Path(str(collapsed) + ".dir")
+    candidate_toc = Path(str(collapsed) + ".toc")
+    require(tree.resolve().parent == scratch and toc.resolve().parent == scratch
+            and candidate_tree.parent == candidate_toc.parent == scratch
+            and not candidate_tree.exists() and not candidate_toc.exists(), "Invalid temporary native build destination.")
+    tree.rename(candidate_tree)
+    toc.rename(candidate_toc)
+    native_tool("toecollapse.exe", collapsed)
+    require(collapsed.is_file(), "Offline compiler did not create a native project.")
+    shutil.copy2(collapsed, check)
+    _, _, reopened = expand(check)
+    require(reopened.keys() == expected.keys()
+            and all(private.sha(reopened[name]) == digest for name, digest in expected.items()),
+            "Re-expanded native project differs from the staged archive.")
+    with destination.open("xb") as output, collapsed.open("rb") as native_file:
+        shutil.copyfileobj(native_file, output)
+    require(private.sha(destination) == private.sha(collapsed), "Saved sampler TOE did not match the native compiler.")
+    return len(expected)
+
+
 PLAYLIST_HELPER = '''
+import hashlib
+import json
 import math
 from pathlib import Path
 
@@ -106,17 +142,24 @@ def _rig():
 
 
 def controller():
-    current = _rig()[0].op("execute_callbacks").module.get_controller()
-    if len(current.sequencer.stories) != 9 or current.sequencer.duration_ms != 831040:
-        raise RuntimeError("The expected nine-story sampler clock is required.")
+    owner, _ = _rig()
+    encoded = Path(str(owner.par.Playlistmanifest.eval())).read_bytes()
+    if hashlib.sha256(encoded).hexdigest() != "__APPROVED_PLAYLIST_SHA__":
+        raise RuntimeError("The approved sampler playlist changed.")
+    manifest = json.loads(encoded)
+    current = owner.op("execute_callbacks").module.get_controller()
+    if (current.sequencer.stories != manifest["stories"]
+            or len(current.sequencer.stories) != manifest["story_count"]
+            or current.sequencer.duration_ms != manifest["duration_ms"]):
+        raise RuntimeError("The expected approved sampler clock is required.")
     return current
 
 
 def jump_story(number):
     owner, control = _rig()
     current = controller()
-    if not 1 <= int(number) <= 9:
-        raise ValueError("Select a sampler story from 1 to 9.")
+    if not 1 <= int(number) <= len(current.sequencer.stories):
+        raise ValueError("Select a story from the approved sampler menu.")
     story = current.sequencer.stories[int(number) - 1]
     op("/project1").time.frame = math.ceil(story["start_ms"] / 1000 * project.cookRate) + 1
     op("/local/time").par.play = bool(control.par.Play.eval())
@@ -182,7 +225,7 @@ def write_native(root, staging, target, manifest):
         text = paths[name].read_text(encoding="utf-8")
         require(text.count(" / 136 ") == 1 and "Runtimeprofile 67109184 3080_safe" in text
                 and "Livevariations 67109184 off" in text, "The source control profile or counter differs.")
-        text = text.replace(" / 136 ", " / 9 ")
+        text = text.replace(" / 136 ", f" / {manifest['story_count']} ")
         for key, value in (("Play", "off"), ("Storychoice", "story1")):
             text = par(text, key, value, add=True)
         save(name, text)
@@ -192,7 +235,8 @@ def write_native(root, staging, target, manifest):
         parts = decode_dat(original_dat).splitlines(keepends=True)
         require(parts[0].startswith("exec(compile(open(") and "approved-ambient-136-3080-2026-11-24" in parts[0],
                 "Could not find the approved navigation callback wrapper.")
-        code = PLAYLIST_HELPER + "".join(parts[1:])
+        code = PLAYLIST_HELPER.replace("__APPROVED_PLAYLIST_SHA__", private.sha(staging / "playlist.json"))
+        code += "".join(parts[1:])
         compile(code, "sampler_playlist_callbacks", "exec")
         save(name, encode_dat(original_dat, code))
 
@@ -224,30 +268,13 @@ def write_native(root, staging, target, manifest):
         require(len(changed) == 9 and not any(protected(name) for name in changed)
                 and all(private.sha(paths[name]) == digest for name, digest in before.items() if name not in changed),
                 "Native modification changed more than the authorized playback bindings.")
-        expected = {name: private.sha(path) for name, path in paths.items()}
-        candidate_tree = Path(str(collapsed) + ".dir")
-        candidate_toc = Path(str(collapsed) + ".toc")
-        require(tree.resolve().parent == scratch and toc.resolve().parent == scratch
-                and candidate_tree.parent == candidate_toc.parent == scratch
-                and not candidate_tree.exists() and not candidate_toc.exists(), "Invalid temporary native build destination.")
-        tree.rename(candidate_tree)
-        toc.rename(candidate_toc)
-        native_tool("toecollapse.exe", collapsed)
-        require(collapsed.is_file(), "Offline compiler did not create a native project.")
-        shutil.copy2(collapsed, check)
-        _, _, reopened = expand(check)
-        require(reopened.keys() == expected.keys()
-                and all(private.sha(reopened[name]) == digest for name, digest in expected.items()),
-                "Re-expanded native project differs from the staged archive.")
-        with (staging / TOE).open("xb") as output, collapsed.open("rb") as native_file:
-            shutil.copyfileobj(native_file, output)
-        require(private.sha(staging / TOE) == private.sha(collapsed), "Saved sampler TOE did not match the native compiler.")
+        members = roundtrip(tree, toc, paths, collapsed, check, staging / TOE)
     require(private.sha(original) == show.TOE_SHA and private.sha(rollback) == FORTY_SHA,
             "A pre-existing native project changed.")
     return {
         "touchdesigner_build": "2025.32820", "new_toe": TOE, "sha256": private.sha(staging / TOE),
-        "archive_entries_roundtripped": len(expected), "native_entries_rebound": sorted(changed),
-        "unchanged_archive_entries": len(expected) - len(changed), "protected_renderer_audio_spout_unchanged": True,
+        "archive_entries_roundtripped": members, "native_entries_rebound": sorted(changed),
+        "unchanged_archive_entries": members - len(changed), "protected_renderer_audio_spout_unchanged": True,
         "timeline_end_frame": end_frame, "fps": 60, "saved_paused": True,
         "live_variations": False, "touchdesigner_opened": False, "model_servers_started": False,
     }
