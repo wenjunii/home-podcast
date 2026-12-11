@@ -70,31 +70,34 @@ neither command pushes or publishes anything.
 
 #### Prepare the 5090 code handoff without syncing it
 
-To rebuild the latest four-update handoff on the 3080, preview PRs #29–#32:
+To rebuild the deferred PR #30–#34 handoff on the 3080, start with a preview:
 
 ```powershell
-py -3.10 -B -m scripts.prepare_5090_code_handoff --series 29-32 --label 5090-pr29-through-32-v2
+py -3.10 -B -m scripts.prepare_5090_code_handoff --series 30-34 --label 5090-pr30-through-34-candidate-v2
 ```
 
-This packages the sender-side handoff helpers, the private .41 story-index
-builder, and the rehearsal and separate 3080 sampler builders. The .41
-builders are included as code, not instructions to run them on the 5090.
-It uses only pinned merged commits already available locally, checks the
-changed paths, code blobs and patch hashes, and replays each step in a
-temporary Git index without changing your checkout or staging. Add `--apply`
-with the same fresh label to create four patches, a checksum manifest, and
-`START-HERE.md` under the ignored `work/cross-pc-prep-LABEL/` folder. An
-existing folder is never overwritten. It does not fetch, start software,
-transfer files, or include media, credentials, machine settings, or the
-private story index, workbook, and sampler cue data.
+This rebuilds four merged patches (#30–#33), plus a **held** copy of the exact
+PR #34 draft. The `.patch.hold` file is recorded separately in the manifest
+and must not be applied. Before using #34 later, confirm the actual merge,
+checks, expected parent and exact candidate tree. If the parent or tree
+differs, rebuild from the verified merge. User authorization is still
+required before any transfer or staging on the 5090.
 
-The manifest verifies the #26–#28 prerequisites for older receiver
-baselines, but those patches are **not** included in the #29–#32 package.
-The earlier `--series 26-28` (default) and `--series 28-30` options still
-work with a fresh label. Once the user authorizes the later sync, follow
-`START-HERE.md`: check the exact receiver baseline and stage only missing
-patches in a separate review worktree. If the #28–#30 bundle was already
-applied, don't repeat #29 or #30. Preserve the live 5090 show and audio overlay.
+The builder uses only exact commit objects already present locally. It
+checks paths, blobs and patch hashes, and replays all five trees in a
+temporary Git index; it does not fetch missing commits. Add `--apply` with
+the same fresh label to write the patches, checksum manifest and
+`START-HERE.md` under the ignored `work/cross-pc-prep-LABEL/` folder. An
+existing package is never overwritten. This is code only: no audio, TOEs,
+credentials, machine settings or private sampler data. Do not run the 3080
+sampler tools on the 5090.
+
+Once sync is authorized, check the exact receiver baseline and stage only
+missing patches in a clean review worktree. If it already has the exact
+post-#32 state, #33 is the only missing merged patch. The manifest records
+the earlier #26–#29 prerequisites for older baselines without including
+them again. The `26-28` (default), `28-30` and `29-32` series still work
+with a fresh label. Preserve the live 5090 show and audio overlay.
 
 For **only PR #26**, the original single-patch sender command still works:
 

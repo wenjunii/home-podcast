@@ -170,6 +170,62 @@ class CodeHandoffTests(unittest.TestCase):
             with self.subTest(header=header), self.assertRaisesRegex(preflight.PreparationError, "binary patch"):
                 handoff.verify_patch_text(b"diff --git a/file b/file\n" + header + b"\n")
 
+    def test_deferred_series_replays_draft_but_keeps_it_out_of_merged_patches(self):
+        parent = self.reviewed[-1].merged
+        builds = []
+        for number in range(29, 35):
+            entry = self.add_reviewed_patch(number, parent)
+            builds.append(entry)
+            parent = entry.merged
+        old, *merged, draft = builds
+        held = replace(draft, filename=draft.filename + ".hold")
+        self.write("README.md", "Preserve this sender-only note.\n")
+        before = self.git("status", "--porcelain")
+        index_before = (self.root / ".git" / "index").read_bytes()
+        with patch.multiple(handoff, DEFERRED_PREREQUISITES=(*self.reviewed, old),
+                            DEFERRED_PATCHES=tuple(merged), PR34_CANDIDATE=held):
+            with patch.object(handoff, "PR34_CANDIDATE", replace(held, sha256="0" * 64)):
+                with self.assertRaisesRegex(preflight.PreparationError, "pinned reviewed bytes"):
+                    handoff.prepare(self.root, "fixture-deferred", series="30-34", apply=True)
+            self.assertFalse((self.root / "work").exists())
+            preview = handoff.prepare(self.root, "fixture-deferred", series="30-34")
+            self.assertEqual(preview["local_files_written"], 0)
+            self.assertFalse((self.root / "work").exists())
+            result = handoff.prepare(self.root, "fixture-deferred", series="30-34", apply=True)
+
+        self.assertEqual(result["format"], handoff.DEFERRED_FORMAT)
+        self.assertEqual(result["base"], old.merged)
+        self.assertEqual(result["target"], merged[-1].merged)
+        self.assertEqual([rec["pull_request"] for rec in result["patches"]], [30, 31, 32, 33])
+        self.assertEqual([rec["expected_tree"] for rec in result["patches"]], self.trees[4:-1])
+        candidate = result["held_candidate"]
+        self.assertEqual(candidate["candidate_commit"], draft.merged)
+        self.assertEqual(candidate["base"], merged[-1].merged)
+        self.assertEqual(candidate["expected_tree"], self.trees[-1])
+        self.assertNotIn("merged_commit", candidate)
+        self.assertFalse(candidate["may_apply"])
+        self.assertEqual(candidate["file"], held.filename)
+        self.assertTrue(result["transfer_requires_fresh_user_authorization"])
+        self.assertEqual([rec["pull_request"] for rec in result["optional_prerequisites"]["patches"]],
+                         [26, 27, 28, 29])
+        self.assertEqual(result["manifest_sha256"], preview["manifest_sha256"])
+
+        output = self.root / result["bundle"]
+        ready = {patch.filename for patch in merged}
+        self.assertEqual({file.name for file in output.glob("*.patch")}, ready)
+        self.assertEqual({file.name for file in output.iterdir()},
+                         ready | {held.filename, handoff.MANIFEST_NAME, handoff.NOTE_NAME})
+        self.assertEqual((output / held.filename).read_bytes(), self.patches[draft.filename])
+        rec = json.loads((output / handoff.MANIFEST_NAME).read_bytes())
+        self.assertEqual(rec["held_candidate"], candidate)
+        guide = (output / handoff.NOTE_NAME).read_bytes()
+        self.assertEqual(hashlib.sha256(guide).hexdigest(), result["guide_sha256"])
+        self.assertIn(b"Do not stage the held file", guide)
+        self.assertTrue(result["candidate_release_requires_matching_merged_parent_and_tree"])
+        self.assertFalse(result["receiver_contacted"])
+        self.assertEqual(self.git("status", "--porcelain"), before)
+        self.assertEqual((self.root / ".git" / "index").read_bytes(), index_before)
+
     def test_committed_blob_scan_checks_lines_omitted_from_diff(self):
         prefix = "sk" + "-" + "synthetic" * 4 + "\n" + "Unchanged fixture.\n" * 6
         self.write("README.md", prefix + "Before.\n")
