@@ -23,7 +23,7 @@ NOTE_NAME = preflight.NOTE_NAME
 MANIFEST_NAME = "manifest.json"
 FORMAT = "recovered-homes-5090-code-handoff-v1"
 DEFERRED_FORMAT = "recovered-homes-5090-deferred-code-handoff-v1"
-SERIES = ("26-28", "28-30", "29-32", "30-34")
+SERIES = ("26-28", "28-30", "29-32", "30-34", "31-36")
 PR_SUMMARIES = {
     26: "3080-only .41 preflight",
     27: "preflight handoff helper",
@@ -141,6 +141,31 @@ PR34_CANDIDATE = ReviewedPatch(
      ("M", "scripts/sampler_41_assets.py"), ("M", "tests/test_prepare_41_sampler.py"),
      ("A", "tests/test_prepare_41_sampler_rehearsal.py"), ("A", "touchdesigner/sampler_41_rehearsal.py"),
      ("M", "touchdesigner/sampler_41_sequencer.py")),
+)
+
+# The prior 30-34 export remains immutable. The 31-36 export pins the
+# *merged* #34 commit separately; its diff bytes match the tested draft.
+LIBRARY_PREREQUISITES = DEFERRED_PREREQUISITES + (SAMPLER_PATCHES[1],)
+LIBRARY_PATCHES = (
+    replace(DEFERRED_PATCHES[1], filename="01-pr31-repeatable-pr28-through-30.patch"),
+    replace(DEFERRED_PATCHES[2], filename="02-pr32-private-41-sampler-build.patch"),
+    replace(DEFERRED_PATCHES[3], filename="03-pr33-repeatable-pr29-through-32.patch"),
+    replace(PR34_CANDIDATE, merged="441dd463f5bcb728242bb598b0ddd5c3e3d35f0c",
+            filename="04-pr34-3080-transition-rehearsal.patch"),
+    ReviewedPatch(
+        35, "aa3457beac5b924dc7ca59b67019ba13eeec82f8",
+        "05-pr35-repeatable-pr30-through-34.patch",
+        "7765b0443627b7d8a0ef718cd9e47d28865a14c2a40311c2c305068b5bba33f5",
+        DEFERRED_PATCHES[-1].changes,
+    ),
+    ReviewedPatch(
+        36, "775cfc48c4c4669ecaa075712ae064dc8a4f14e3",
+        "06-pr36-private-41-story-library.patch",
+        "4810bd8d380112be653df34a7bb7ed77fe174fd7eaf2e4ef3355355852731f24",
+        (("M", "README.md"), ("A", "scripts/build_41_story_library.py"),
+         ("A", "scripts/story_library_41_client.py"), ("A", "scripts/story_library_41_page.py"),
+         ("A", "tests/test_build_41_story_library.py")),
+    ),
 )
 
 
@@ -374,6 +399,59 @@ and should be used only when separately requested.
 """.encode("utf-8")
 
 
+def library_note(rows):
+    table = "\n".join(
+        f"| #{row['pull_request'] - 1} | `{row['base']}` | #{row['pull_request']} through #36 |"
+        for row in rows[:-1]
+    )
+    return f"""# 5090 code handoff: merged PRs #31-#36
+
+Prepared on the 3080 only. Wait for explicit user authorization before any
+transfer, staging or receiver work. This is not a show or media export.
+
+- #31, #33 and #35 reproduce older sender-side handoffs.
+- #32 adds the private listening rehearsal and separate 3080 sampler builders.
+- #34 adds isolated transition rehearsal. This is the actual merge, not the
+  old held draft. Leave the earlier .patch.hold file alone.
+- #36 adds offline .41 library code, read-only verification and tests.
+  No library HTML, private index, recordings, story data, credentials,
+  TOEs, model files or local settings are shipped.
+
+## Later, after authorization
+
+1. Verify manifest.json with the SHA-256 supplied separately by the sender.
+   Check guide_sha256, each patch filename, SHA-256, byte size and paths.
+   Inspect git status, HEAD and its tree without modifying production.
+
+| Already at | Exact commit | Missing PRs in order |
+| --- | --- | --- |
+{table}
+| #35 | `{rows[-1]['base']}` | #36 only |
+| #36 | `{rows[-1]['merged_commit']}` | None |
+
+Use only the missing suffix. Do not stack overlapping bundles. Before #30,
+consult optional_prerequisites for the missing #26-#30 patches in the
+separate #26-#28 and #29-#32 bundles. If the baseline is different, compare
+trees and local edits first. Stop on missing prerequisites, unknown local
+changes, conflicts or any mismatch.
+
+2. Only in a separate clean review worktree at the verified baseline,
+   check each selected patch in order with
+   `git apply --index --check --whitespace=error -- PATCH`.
+   When authorized to stage, repeat without --check and compare
+   `git write-tree` to its expected_tree before continuing.
+3. Review the staged diff, run `git diff --cached --check` and
+   `py -3.10 -B -m scripts.check_public_sync`. Run fixture tests for the
+   handoff, story index, sampler and library. Report before committing,
+   pushing or changing production. Never pull, reset or force changes.
+
+Preserve receiver README and AGENTS edits, .26 and its audio overlay, .25
+rollback, .27 MCP test and any newer projects, renderers, MCP, models and
+environments. Do not run 3080 builders, verifiers or rebinders on the 5090.
+No TouchDesigner or model server startup is needed.
+""".encode("utf-8")
+
+
 def finish_bundle(relative, target, payloads, manifest, guide, *, apply):
     manifest["guide_sha256"] = hashlib.sha256(guide).hexdigest()
     receipt = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
@@ -447,7 +525,12 @@ def prepare(root, label, *, apply=False, series="26-28"):
         "26-28": ((), REVIEWED_PATCHES),
         "28-30": (REVIEWED_PATCHES[:2], RECENT_PATCHES),
         "29-32": (REVIEWED_PATCHES, SAMPLER_PATCHES),
+        "31-36": (LIBRARY_PREREQUISITES, LIBRARY_PATCHES),
     }[series]
+    if series == "31-36":
+        preflight.require(tuple(p.pr for p in prefix + selection) == tuple(range(26, 37))
+                          and len(selection) == 6 and all(p.filename.endswith(".patch") for p in selection),
+                          "The library series needs five prerequisites and six merged patches.")
     base = prefix[-1].merged if prefix else BASE
     names = (*[p.filename for p in selection], NOTE_NAME, MANIFEST_NAME)
     root, relative, target = preflight.new_bundle_target(root, label, names)
@@ -458,18 +541,35 @@ def prepare(root, label, *, apply=False, series="26-28"):
         "format": FORMAT, "series": series, "base": base, "target": patches[-1]["merged_commit"],
         "unique_paths": len({path for record in patches for path in record["paths"]}),
         "patches": patches, "preparation_status": "local_only_not_transferred",
-        "verification": {
-            "isolated_index_replay": "matched_each_merged_tree",
-            "credential_pattern_scan": "passed", "patch_digests": "matched_pinned_bytes",
-            "code_blobs_scanned": sum(len(record["paths"]) for record in patches),
-        },
-        "receiver_contacted": False, "native_changes": 0, "github_writes": 0,
     }
-    if prefix:
-        older = checked_patches(root, reviewed_patches=prefix)
-        verify_replay(root, older + payloads)
+    verification = {
+        "isolated_index_replay": "matched_each_merged_tree",
+        "credential_pattern_scan": "passed", "patch_digests": "matched_pinned_bytes",
+        "code_blobs_scanned": sum(len(record["paths"]) for record in patches),
+    }
+    earlier = checked_patches(root, reviewed_patches=prefix) if prefix else []
+    if earlier:
+        verify_replay(root, earlier + payloads)
+    older = [record for record, _ in earlier]
+
+    # Manifest key order is part of each previously issued SHA-256.
+    if series == "31-36":
+        for record in older:
+            record["separate_bundle"] = ("5090-pr26-through-28-v1" if record["pull_request"] <= 28
+                                         else "5090-pr29-through-32-v1")
+        verification["prerequisite_replay"] = "verified_26_through_30_with_successors"
+        manifest.update(
+            transfer_requires_fresh_user_authorization=True,
+            receiver_contacted=False, receiver_changes=0, native_changes=0, github_writes=0,
+            optional_prerequisites={"range": "26-30", "not_included": True, "patches": older},
+            verification=verification,
+        )
+        return finish_bundle(relative, target, payloads, manifest, library_note(patches), apply=apply)
+
+    manifest.update(verification=verification, receiver_contacted=False, native_changes=0, github_writes=0)
+    if older:
         manifest["optional_prerequisites"] = {
-            "series": "26-28", "patches": [record for record, _ in older],
+            "series": "26-28", "patches": older,
         }
         manifest["verification"]["prerequisite_replay"] = "matched_each_merged_tree"
     return finish_bundle(relative, target, payloads, manifest, handoff_note(manifest), apply=apply)

@@ -226,6 +226,63 @@ class CodeHandoffTests(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain"), before)
         self.assertEqual((self.root / ".git" / "index").read_bytes(), index_before)
 
+    def test_library_series_uses_merged_34_and_rejects_a_held_entry(self):
+        merged = handoff.LIBRARY_PATCHES
+        self.assertEqual([r.pr for r in merged], list(range(31, 37)))
+        self.assertEqual(merged[3].merged, "441dd463f5bcb728242bb598b0ddd5c3e3d35f0c")
+        self.assertNotEqual(merged[3].merged, handoff.PR34_CANDIDATE.merged)
+        self.assertEqual(merged[3].sha256, handoff.PR34_CANDIDATE.sha256)
+        self.assertTrue(handoff.PR34_CANDIDATE.filename.endswith(".patch.hold"))
+        self.assertEqual(merged[-1].merged, "775cfc48c4c4669ecaa075712ae064dc8a4f14e3")
+        wrong = (*merged[:3], handoff.PR34_CANDIDATE, *merged[4:])
+        with patch.object(handoff, "LIBRARY_PATCHES", wrong):
+            with self.assertRaisesRegex(preflight.PreparationError, "six merged patches"):
+                handoff.prepare(self.root, "bad-hold", series="31-36", apply=True)
+        self.assertFalse((self.root / "work").exists())
+
+    def test_library_series_preview_and_export_do_not_need_old_bundles(self):
+        history = list(self.reviewed)
+        for pr in range(29, 37):
+            history.append(self.add_reviewed_patch(pr, history[-1].merged))
+        prefix, selection = tuple(history[:5]), tuple(history[5:])
+        self.write("README.md", "Sender-only change.\n")
+        index_before = (self.root / ".git" / "index").read_bytes()
+        with patch.multiple(handoff, LIBRARY_PREREQUISITES=prefix, LIBRARY_PATCHES=selection):
+            preview = handoff.prepare(self.root, "library", series="31-36")
+            self.assertEqual(preview["local_files_written"], 0)
+            self.assertFalse((self.root / "work").exists())
+            result = handoff.prepare(self.root, "library", series="31-36", apply=True)
+            with self.assertRaisesRegex(preflight.PreparationError, "already exists"):
+                handoff.prepare(self.root, "library", series="31-36", apply=True)
+
+        self.assertEqual(result["manifest_sha256"], preview["manifest_sha256"])
+        self.assertEqual(result["base"], prefix[-1].merged)
+        self.assertEqual(result["target"], selection[-1].merged)
+        self.assertEqual(result["local_files_written"], 8)
+        self.assertEqual(result["network_calls"], 0)
+        self.assertFalse(result["receiver_contacted"])
+        self.assertTrue(result["transfer_requires_fresh_user_authorization"])
+        self.assertNotIn("held_candidate", result)
+        self.assertEqual([r["expected_tree"] for r in result["patches"]], self.trees[5:])
+        earlier = result["optional_prerequisites"]
+        self.assertTrue(earlier["not_included"])
+        self.assertEqual([r["pull_request"] for r in earlier["patches"]], [26, 27, 28, 29, 30])
+        self.assertEqual([r["separate_bundle"] for r in earlier["patches"]],
+                         ["5090-pr26-through-28-v1"] * 3 + ["5090-pr29-through-32-v1"] * 2)
+
+        output = self.root / result["bundle"]
+        self.assertEqual({p.name for p in output.iterdir()},
+                         {handoff.NOTE_NAME, handoff.MANIFEST_NAME, *(p.filename for p in selection)})
+        for entry in selection:
+            self.assertEqual((output / entry.filename).read_bytes(), self.patches[entry.filename])
+        guide = (output / handoff.NOTE_NAME).read_bytes()
+        self.assertEqual(hashlib.sha256(guide).hexdigest(), result["guide_sha256"])
+        self.assertIn(b"Leave the earlier .patch.hold file alone", guide)
+        self.assertIn(b"#36 only", guide)
+        self.assertIn(b"Do not stack overlapping bundles", guide)
+        self.assertEqual((self.root / ".git" / "index").read_bytes(), index_before)
+        self.assertEqual((self.root / "README.md").read_bytes(), b"Sender-only change.\n")
+
     def test_committed_blob_scan_checks_lines_omitted_from_diff(self):
         prefix = "sk" + "-" + "synthetic" * 4 + "\n" + "Unchanged fixture.\n" * 6
         self.write("README.md", prefix + "Before.\n")
