@@ -248,6 +248,54 @@ an existing label. The result is still a cue sheet for review; it does not
 rewrite the workbook, create media, or install anything in TouchDesigner.
 Do not publish the generated data or the workbook.
 
+#### Browse the 136-story .41 library offline
+
+On the 3080, use the private `story-index-and-sampler.json` above as `PATH`.
+The public checkout contains the builder and tests, not the private index,
+reviewed story records, playback files or finished page.
+
+To verify an existing library **without writing anything**, run:
+
+```powershell
+py -3.10 -B -m scripts.build_41_story_library --editorial PATH --label story-library-v1 --verify
+```
+
+This rechecks the .41 preflight and all three WAVs, rebuilds the expected
+waveforms and page in memory, and checks the HTML and receipt independently.
+It does not open a browser, test a sound device or approve a new playlist.
+
+To preview a **new** build, use a fresh label:
+
+```powershell
+py -3.10 -B -m scripts.build_41_story_library --editorial PATH --label story-library-v2
+```
+
+The default is a metadata check. Add `--apply` to that command to verify
+the .41 files and write `index.html` and `verification.json` under
+`work/storytelling-real-december/audience-index/LABEL/`. Open the HTML
+**in place** in a desktop browser. It references the three approved WAVs
+by relative path, with no server, media copies or new generation. The cover
+illustration is decorative; the visual panel shows the original prompt text,
+not rendered images. Keep the library, receipts and drafts private.
+
+- Search titles, transcript phrases, themes and reviewed places. Select a
+  matching line to cue it, then press **Play**. Change the audio mode or
+  visual path at the same story time. **Image held** means the cue ended
+  before the next prompt starts, as in .41.
+- Bookmark stories, or use **Add to playlist** and **My playlist** to
+  reorder and preview a sequence. Recordings that share a source are
+  individually playable but cannot both go in the same set.
+- **Save draft** stores the order, bookmarks and index assignments in a
+  private JSON, without audio or approval. **Load draft** replaces the
+  current selection. Save before changing browsers or moving the library;
+  local file storage may be unavailable or specific to that file.
+- To check a 10–15 minute selection for rehearsal, put its JSON under
+  `work/storytelling-real-december/` and use it as `--editorial` below.
+  The browser uses titles as placeholder program notes. Review the notes
+  and sequence before building. The exact clock includes one second
+  between stories; browser preview timing may vary with file loading.
+  This does not change the approved show or grant listening approval.
+
 #### Build a private listening rehearsal and separate TouchDesigner sampler
 
 With the approved .41 assets and cached FFmpeg already on the 3080, preview
