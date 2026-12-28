@@ -283,6 +283,74 @@ class CodeHandoffTests(unittest.TestCase):
         self.assertEqual((self.root / ".git" / "index").read_bytes(), index_before)
         self.assertEqual((self.root / "README.md").read_bytes(), b"Sender-only change.\n")
 
+    def test_astra_series_requires_a_separate_held_draft(self):
+        candidate = handoff.PR38_CANDIDATE
+        for changes in (
+            {"PR38_CANDIDATE": replace(candidate, filename="07-pr38.patch")},
+            {"ASTRA_PATCHES": (*handoff.ASTRA_PATCHES[:-1], candidate)},
+        ):
+            with patch.multiple(handoff, **changes), self.assertRaises(preflight.PreparationError):
+                handoff.prepare(self.root, "unsafe", series="32-38", apply=True)
+        self.assertFalse((self.root / "work").exists())
+
+    def test_astra_extra_paths_require_exact_held_blobs(self):
+        name = ".codex/config.toml"
+        self.write(name, 'model = "other"\n')
+        changed = self.commit("Unapproved defaults")
+        with self.assertRaises(preflight.PreparationError):
+            handoff.verify_changed_blobs(self.root, changed, [name])
+        draft = replace(handoff.PR38_CANDIDATE, merged=changed)
+        with patch.object(handoff, "PR38_CANDIDATE", draft):
+            for path in (name, ".gitignore"):
+                with self.subTest(path=path), self.assertRaisesRegex(
+                        preflight.PreparationError, "Unreviewed PR #38 settings"):
+                    handoff.verify_changed_blobs(self.root, changed, [path])
+
+    def test_astra_series_rehearses_the_candidate_but_ends_at_37(self):
+        history = list(self.reviewed)
+        for pr in range(29, 38):
+            history.append(self.add_reviewed_patch(pr, history[-1].merged))
+        name = ".codex/config.toml"
+        self.write(name, 'model = "gpt-6.3-astra"\nmodel_reasoning_effort = "xhigh"\n')
+        head = self.commit("Reviewed defaults")
+        data = self.git("diff", *preflight.DIFF_OPTIONS, history[-1].merged, head, "--")
+        draft = replace(handoff.PR38_CANDIDATE, merged=head, changes=(("A", name),),
+                        sha256=hashlib.sha256(data).hexdigest())
+        self.write(name, "# Local settings must not be read into the patch.\n")
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        with patch.multiple(handoff, ASTRA_PREREQUISITES=tuple(history[:6]),
+                            ASTRA_PATCHES=tuple(history[6:]), PR38_CANDIDATE=draft):
+            preview = handoff.prepare(self.root, "astra", series="32-38")
+            self.assertFalse((self.root / "work").exists())
+            self.assertEqual(preview["local_files_written"], 0)
+            result = handoff.prepare(self.root, "astra", series="32-38", apply=True)
+            with self.assertRaisesRegex(preflight.PreparationError, "already exists"):
+                handoff.prepare(self.root, "astra", series="32-38", apply=True)
+
+        self.assertEqual(before, index.read_bytes())
+        self.assertEqual(preview["manifest_sha256"], result["manifest_sha256"])
+        self.assertEqual(result["target"], history[-1].merged)
+        self.assertEqual(result["merged_through"], 37)
+        self.assertEqual([r["pull_request"] for r in result["patches"]], list(range(32, 38)))
+        self.assertEqual(result["optional_prerequisites"]["range"], "26-31")
+        self.assertEqual(result["verification"]["code_blobs_scanned"], 13)
+        self.assertFalse(result["receiver_contacted"])
+        self.assertEqual(result["network_calls"], 0)
+        held = result["held_candidate"]
+        self.assertNotIn("merged_commit", held)
+        self.assertFalse(held["may_apply"])
+        self.assertEqual(held["candidate_commit"], head)
+        self.assertTrue(held["file"].endswith(".patch.hold"))
+        output = self.root / result["bundle"]
+        self.assertEqual({f.name for f in output.iterdir()}, {
+            *(r.filename for r in history[6:]), draft.filename, handoff.NOTE_NAME, handoff.MANIFEST_NAME,
+        })
+        self.assertEqual((output / held["file"]).read_bytes(), data)
+        guide = (output / handoff.NOTE_NAME).read_bytes()
+        self.assertEqual(hashlib.sha256(guide).hexdigest(), result["guide_sha256"])
+        self.assertIn(b"Keep #38 held", guide)
+
     def test_committed_blob_scan_checks_lines_omitted_from_diff(self):
         prefix = "sk" + "-" + "synthetic" * 4 + "\n" + "Unchanged fixture.\n" * 6
         self.write("README.md", prefix + "Before.\n")
