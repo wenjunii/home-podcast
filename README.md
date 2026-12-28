@@ -70,19 +70,27 @@ neither command pushes or publishes anything.
 
 #### Prepare the 5090 code handoff without syncing it
 
-On the 3080, preview the six **merged** updates from PR #31 through #36:
+On the 3080, preview the #32–#38 snapshot. It contains **six merged
+patches (#32–#37)** and a separate **held draft of #38**:
 
 ```powershell
-py -3.10 -B -m scripts.prepare_5090_code_handoff --series 31-36 --label 5090-pr31-through-36-v2
+py -3.10 -B -m scripts.prepare_5090_code_handoff --series 32-38 --label 5090-pr32-through-38-candidate-v2
 ```
 
-The preview prints the manifest checksum without creating a package. The
-builder uses pinned commits already in the local Git repository, not the
-working files. It checks the parent chain, paths, source blobs and patch
-hashes, then replays the changes in a temporary Git index. It never fetches,
-contacts the receiver or changes the live checkout. Add `--apply` with an
-unused label to write six patches, `manifest.json` and `START-HERE.md` to
-the ignored `work/cross-pc-prep-LABEL/` folder. Existing packages stay intact.
+Preview checks the exact commits, paths, file contents and patch hashes,
+replays the changes in a temporary Git index and prints the manifest
+checksum. It needs the original draft commit as well as the merged history.
+If either is missing, it stops without fetching or writing a package. Add
+`--apply` with an unused label to write six `.patch` files, one `.patch.hold`,
+`manifest.json` and `START-HERE.md` under the ignored
+`work/cross-pc-prep-LABEL/` folder. Neither mode contacts the receiver or
+overwrites an existing package.
+
+**Do not apply the held file.** This snapshot always ends at #37, even
+after #38 merges. Its separate #38 draft records the GPT-6.3 Astra / Extra
+High defaults from Git, never the sender's local Codex settings. After a
+merge, verify the checks, parent and tree and prepare a new merged export.
+Preserve any receiver edits to `.codex/config.toml`, README and AGENTS.
 
 The patches include the handoff tools, sampler and transition rehearsal
 builders, and offline story library code and tests. No private index, library
@@ -92,15 +100,15 @@ included. Do not run the 3080 builders or verifiers on the 5090.
 **Wait for separate authorization to transfer or stage anything.** Later,
 verify the manifest checksum against the sender's result. Check the receiver
 commit and local edits before staging only the missing changes in a clean
-review worktree. For example, a receiver at the exact #34 merge only needs
-#35 and #36. For a baseline before #30, the manifest lists prerequisites
+review worktree. A receiver at the exact #36 merge only needs #37 from
+this package. For a baseline before #31, the manifest lists prerequisites
 from the separate #26–#28 and #29–#32 packages. Their files are not needed
 to rebuild this package and are not copied into it.
 
-The historical `--series 30-34` still rebuilds four merged patches and
-the original **held** #34 draft. Leave its `.patch.hold` file alone;
-`31-36` uses the actual #34 merge. The `26-28` (default), `28-30` and
-`29-32` options are unchanged. Preserve the 5090 show and audio overlay.
+Use `--series 31-36` for the previous six merged updates. Both that series
+and `32-38` include the actual #34 merge. The historical `30-34` keeps the
+original #34 draft held. The `26-28` (default), `28-30` and `29-32` options
+are unchanged. Preserve the 5090 show and audio overlay.
 
 For **only PR #26**, the original single-patch sender command still works:
 

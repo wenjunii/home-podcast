@@ -23,7 +23,7 @@ NOTE_NAME = preflight.NOTE_NAME
 MANIFEST_NAME = "manifest.json"
 FORMAT = "recovered-homes-5090-code-handoff-v1"
 DEFERRED_FORMAT = "recovered-homes-5090-deferred-code-handoff-v1"
-SERIES = ("26-28", "28-30", "29-32", "30-34", "31-36")
+SERIES = ("26-28", "28-30", "29-32", "30-34", "31-36", "32-38")
 PR_SUMMARIES = {
     26: "3080-only .41 preflight",
     27: "preflight handoff helper",
@@ -169,6 +169,33 @@ LIBRARY_PATCHES = (
 )
 
 
+ASTRA_PREREQUISITES = REVIEWED_PATCHES + SAMPLER_PATCHES[:3]
+ASTRA_PATCHES = tuple(
+    replace(item, filename=f"{index:02d}" + item.filename[2:])
+    for index, item in enumerate(LIBRARY_PATCHES[1:], 1)
+) + (
+    ReviewedPatch(
+        37, "aca7a542205518d799886dae656fafef8dfd15ff",
+        "06-pr37-repeatable-pr31-through-36.patch",
+        "6cefbb0a14ae2a582941ad48b4ea7df41b7614dd69c333e6fd51c2fb49005d29",
+        DEFERRED_PATCHES[-1].changes,
+    ),
+)
+PR38_CANDIDATE = ReviewedPatch(
+    38, "ef0c3ab8f033010f7fef593eea6b62a3691d0014",
+    "07-pr38-astra-extra-high.patch.hold",
+    "2216cdde995908412153517b25e9125676c6db78fd29ad627e7bdbb413ca157a",
+    (("A", ".codex/config.toml"), ("M", ".gitignore"), ("M", "AGENTS.md"),
+     ("M", "README.md"), ("M", "scripts/check_public_sync.py"), ("M", "tests/test_public_sync.py")),
+)
+# These two non-source paths are literal Git object names in the held diff
+# only. Never open a local .codex file or relax the general path policies.
+PR38_BLOBS = {
+    ".codex/config.toml": "2f8fb5467cb789a74030f66a622809c4a8b00d65ad56ed0dc5534acdfe24bc48",
+    ".gitignore": "52c04d47f3225227fa96e8ac85fb9f29847cc2075ff6c4671556b351bd0cdcdb",
+}
+
+
 def verify_patch_text(data):
     # Code can contain the literal marker; hunk lines have a +, - or space prefix.
     binary_header = any(line == b"GIT binary patch" or line.startswith(b"Binary files ")
@@ -188,12 +215,16 @@ def verify_changed_blobs(root, commit, paths):
         header, raw_name = row.split(b"\t", 1)
         mode, kind, oid, size = header.split()
         name = raw_name.decode("utf-8", "strict")
-        preflight.require(name in paths and name not in seen and check_public_sync.allowed_path(name)
-                          and Path(name).suffix in {".py", ".md"}
+        pinned = PR38_BLOBS.get(name) if commit == PR38_CANDIDATE.merged else None
+        source = Path(name).suffix in {".py", ".md"} and check_public_sync.allowed_path(name)
+        preflight.require(name in paths and name not in seen and (source or pinned is not None)
                           and mode in {b"100644", b"100755"} and kind == b"blob"
                           and size.isdigit() and int(size) <= 5 * 1024 * 1024,
                           "Unexpected non-source or oversized file in a reviewed commit.")
         data = preflight.local_git(root, "cat-file", "blob", oid.decode("ascii"))
+        if pinned is not None:
+            preflight.require(mode == b"100644" and hashlib.sha256(data).hexdigest() == pinned,
+                              "Unreviewed PR #38 settings; contents suppressed.")
         preflight.require(len(data) == int(size) and b"\0" not in data
                           and not check_public_sync.SECRET.search(data),
                           "Invalid source blob or credential-shaped content; contents suppressed.")
@@ -220,7 +251,8 @@ def checked_patches(root, *, base=None, reviewed_patches=None):
         )
         names = preflight.local_git(root, "diff", "--name-status", "--no-renames", "-z", base, result, "--")
         preflight.require(names == expected, "A reviewed commit has unexpected changed paths.")
-        paths = [private.safe_name(name) for _, name in reviewed.changes]
+        paths = [name if reviewed == PR38_CANDIDATE and name in PR38_BLOBS else private.safe_name(name)
+                 for _, name in reviewed.changes]
         preflight.local_git(root, "diff", "--check", base, result, "--", *paths)
         data = preflight.local_git(root, "diff", *preflight.DIFF_OPTIONS, base, result, "--", *paths)
         verify_patch_text(data)
@@ -452,6 +484,72 @@ No TouchDesigner or model server startup is needed.
 """.encode("utf-8")
 
 
+def astra_note(manifest):
+    rows = manifest["patches"]
+    held = manifest["held_candidate"]
+    table = "\n".join(
+        f"| #{row['pull_request'] - 1} | `{row['base']}` | #{row['pull_request']} through #37 |"
+        for row in rows[:-1]
+    )
+    return f"""# Later 5090 handoff: PRs #32-#38
+
+Prepared privately on the 3080. **No transfer or receiver changes are
+authorized.** Wait for a separate request. The six ordinary patches are
+the merged series through #37. #38 is not part of that series.
+
+- #32 and #34: private .41 sampler and isolated 3080 transition rehearsal.
+- #33, #35 and #37: repeatable sender-side handoff tools.
+- #36: offline .41 story library builder and read-only verification.
+- **#38 is an open draft at preparation.** `{held['file']}` contains the
+  reviewed GPT-6.3 Astra / Extra High project defaults, documentation,
+  ignore rules, sync checks and tests. Do not rename, stage or apply it.
+
+No private story data, generated library, audio, native projects, model
+weights, personal Codex settings, server configuration or keys are included.
+
+## When a later transfer is authorized
+
+1. Verify `manifest.json` against the SHA-256 supplied separately by the
+   sender. Check `guide_sha256`, each file, byte count, hash and change list.
+   Inspect receiver status, HEAD, tree and local edits without changing them.
+   Use only the missing merged patches, in order:
+
+| Receiver | Exact commit | Needed from this package |
+| --- | --- | --- |
+{table}
+| #36 | `{rows[-1]['base']}` | #37 only |
+| #37 | `{manifest['target']}` | None |
+
+If before #31, consult `optional_prerequisites` for the missing #26-#31
+files in the separate #26-#28 and #29-#32 packages. Do not stack overlapping
+packages. For other commits, including local replays or later merges, compare
+trees and individual changes first. Stop on missing files, mismatches,
+unexplained differences or conflicts.
+
+2. Only in a separate clean review worktree, check each selected patch with
+   `git apply --index --check --whitespace=error -- PATCH`. When authorized
+   to stage it, repeat without `--check`. Verify `git write-tree` against
+   `expected_tree` after each patch. Never pull, reset or force changes into
+   the production checkout.
+
+3. **Keep #38 held.** After a verified merge, confirm successful checks,
+   the exact #37 parent and the candidate tree `{held['expected_tree']}`. A squash
+   commit may have a different commit ID. Request a refreshed merged patch
+   from the sender; do not use this draft as a substitute. Preserve any
+   existing receiver `.codex/config.toml`, README and AGENTS edits. Report
+   overlaps without exposing local settings or credentials.
+
+4. Run `git diff --cached --check`, `py -3.10 -B -m scripts.check_public_sync`
+   and the relevant handoff, sampler, story library and public-sync fixture
+   tests. Report results before committing, pushing or changing production.
+
+Preserve all receiver projects, including .26 and its audio overlay,
+.25 rollback, .27 MCP test and newer versions, plus renderer and MCP
+settings, models and environments. Do not run any 3080 builder, verifier,
+rebinder or rehearsal on the 5090. Do not open TouchDesigner or start servers.
+""".encode("utf-8")
+
+
 def finish_bundle(relative, target, payloads, manifest, guide, *, apply):
     manifest["guide_sha256"] = hashlib.sha256(guide).hexdigest()
     receipt = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
@@ -466,39 +564,59 @@ def finish_bundle(relative, target, payloads, manifest, guide, *, apply):
     }
 
 
-def prepare_deferred(root, label, *, apply):
-    preflight.require(PR34_CANDIDATE.filename.endswith(".patch.hold"),
+def prepare_deferred(root, label, *, series, apply):
+    if series == "32-38":
+        prefix, patches, candidate = ASTRA_PREREQUISITES, ASTRA_PATCHES, PR38_CANDIDATE
+        note = astra_note
+    else:
+        prefix, patches, candidate = DEFERRED_PREREQUISITES, DEFERRED_PATCHES, PR34_CANDIDATE
+        note = deferred_note
+    start, end = map(int, series.split("-"))
+    preflight.require(tuple(item.pr for item in prefix) == tuple(range(26, start))
+                      and tuple(item.pr for item in patches) == tuple(range(start, end))
+                      and all(item.filename.endswith(".patch") for item in patches),
+                      "The merged patch sequence does not match the reviewed range.")
+    preflight.require(candidate.pr == end and candidate.filename.endswith(".patch.hold"),
                       "The draft patch must use a held filename.")
-    selection = (*DEFERRED_PATCHES, PR34_CANDIDATE)
+    selection = (*patches, candidate)
     names = (*[record.filename for record in selection], NOTE_NAME, MANIFEST_NAME)
     root, relative, target = preflight.new_bundle_target(root, label, names)
-    base = DEFERRED_PREREQUISITES[-1].merged
-    merged = checked_patches(root, base=base, reviewed_patches=DEFERRED_PATCHES)
-    (draft, draft_data), = checked_patches(root, base=DEFERRED_PATCHES[-1].merged,
-                                          reviewed_patches=(PR34_CANDIDATE,))
-    earlier = checked_patches(root, reviewed_patches=DEFERRED_PREREQUISITES)
-    all_payloads = [*merged, (draft, draft_data)]
+    base = prefix[-1].merged
+    all_payloads = checked_patches(root, base=base, reviewed_patches=selection)
+    merged = all_payloads[:-1]
+    earlier = checked_patches(root, reviewed_patches=prefix)
     verify_replay(root, all_payloads, base=base)
     verify_replay(root, earlier + all_payloads)
     for record, _ in earlier:
-        record["separate_bundle"] = ("5090-pr29-through-32-v1" if record["pull_request"] == 29
+        record["separate_bundle"] = ("5090-pr29-through-32-v1" if record["pull_request"] >= 29
                                      else "5090-pr26-through-28-v1")
-    held = dict(draft)
+    held = dict(all_payloads[-1][0])
     held["candidate_commit"] = held.pop("merged_commit")
-    held["source_pr_url"] = "https://github.com/wenjunii/home-podcast/pull/34"
+    held["source_pr_url"] = f"https://github.com/wenjunii/home-podcast/pull/{end}"
     held["status"] = "hold_open_draft"
     held["may_apply"] = False
+    verification = {
+        "patches": "pinned_text_only_bytes_and_changed_paths_verified",
+        "code_blobs": "changed_source_files_scanned_for_credentials",
+    }
+    if series == "32-38":
+        verification["code_blobs"] = "all_changed_blobs_scanned_with_reviewed_codex_defaults_only"
+        verification["code_blobs_scanned"] = sum(len(row["paths"]) for row, _ in all_payloads)
+    verification.update(
+        isolated_git_index_replay="all_merged_trees_and_held_candidate_tree_match",
+        earlier_baseline_replay=f"verified_26_through_{start - 1}_with_successors",
+    )
     manifest = {
         "format": DEFERRED_FORMAT,
-        "series": "30-34",
+        "series": series,
         "preparation_status": "local_only_not_transferred",
         "base": base,
-        "merged_through": 33,
-        "target": DEFERRED_PATCHES[-1].merged,
+        "merged_through": end - 1,
+        "target": patches[-1].merged,
         "patches": [record for record, _ in merged],
         "held_candidate": held,
         "optional_prerequisites": {
-            "range": "26-29", "not_included": True, "patches": [record for record, _ in earlier],
+            "range": f"26-{start - 1}", "not_included": True, "patches": [record for record, _ in earlier],
         },
         "transfer_requires_fresh_user_authorization": True,
         "candidate_release_requires_matching_merged_parent_and_tree": True,
@@ -506,21 +624,16 @@ def prepare_deferred(root, label, *, apply):
         "receiver_changes": 0,
         "native_changes": 0,
         "github_writes": 0,
-        "verification": {
-            "patches": "pinned_text_only_bytes_and_changed_paths_verified",
-            "code_blobs": "changed_source_files_scanned_for_credentials",
-            "isolated_git_index_replay": "all_merged_trees_and_held_candidate_tree_match",
-            "earlier_baseline_replay": "verified_26_through_29_with_successors",
-        },
+        "verification": verification,
         "unique_paths": len({path for record, _ in all_payloads for path in record["paths"]}),
     }
-    return finish_bundle(relative, target, all_payloads, manifest, deferred_note(manifest), apply=apply)
+    return finish_bundle(relative, target, all_payloads, manifest, note(manifest), apply=apply)
 
 
 def prepare(root, label, *, apply=False, series="26-28"):
     preflight.require(series in SERIES, "Choose a reviewed PR series.")
-    if series == "30-34":
-        return prepare_deferred(root, label, apply=apply)
+    if series in {"30-34", "32-38"}:
+        return prepare_deferred(root, label, series=series, apply=apply)
     prefix, selection = {
         "26-28": ((), REVIEWED_PATCHES),
         "28-30": (REVIEWED_PATCHES[:2], RECENT_PATCHES),
