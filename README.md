@@ -67,6 +67,9 @@ Before an explicitly requested public sync, run
 `python -m scripts.check_public_sync --base origin/main` on the new commits.
 The gate checks Git blobs for private assets and recognizable credentials;
 neither command pushes or publishes anything.
+The only shared Codex settings are the two reviewed lines in
+[`.codex/config.toml`](.codex/config.toml). The gate rejects other `.codex`
+files, comments and extra settings. Keep personal overrides outside the repo.
 
 #### Prepare the 5090 code handoff without syncing it
 
@@ -741,12 +744,13 @@ Ask Codex to analyze new stories, build an episode script, or generate visual
 prompts. Repository-level instructions in [`AGENTS.md`](AGENTS.md) make the
 workflow incremental and require the existing importers and validators.
 
-The requested Codex model for story analysis, first-person writing (initial
-adaptations and revisions), and visual prompt writing is **GPT-6.1 Sol with
-Extra High reasoning** (`gpt-6.1-sol`, `xhigh`). Select it in this conversation's
-model controls; this repository preference does not change the running chat model. Existing
-artifacts retain their original provenance. The local Gemma variation model
-and speech, ambience, and image-generation models keep their separate roles.
+Use **GPT-6.3 Astra with Extra High reasoning** (`gpt-6.3-astra`, `xhigh`)
+for future Codex work, including story analysis, first-person writing and
+revisions, and visual prompts. The project defaults are in
+[`.codex/config.toml`](.codex/config.toml) for trusted checkouts. If your
+chat shows a different selection, use the model controls. Existing artifacts
+retain their original provenance. The local Gemma variation model and the
+speech, ambience, and image-generation models keep their separate roles.
 
 The short user-facing guide, supported tasks, and provider boundaries are in
 [`docs/CODEX_WORKFLOW.md`](docs/CODEX_WORKFLOW.md).

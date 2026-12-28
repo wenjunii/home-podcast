@@ -9,6 +9,8 @@ from scripts.check_public_sync import audit
 
 
 class PublicSyncTests(unittest.TestCase):
+    codex_defaults = 'model = "gpt-6.3-astra"\nmodel_reasoning_effort = "xhigh"\n'
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -66,6 +68,55 @@ class PublicSyncTests(unittest.TestCase):
         self.write("scripts/example.py", "VALUE = 1\n");self.git("add", "scripts/example.py")
         result = audit(self.root)
         self.assertTrue(result["passed"]);self.assertEqual(result["blobs_scanned"], 1)
+
+    def test_codex_defaults_use_git_content_not_working_copy(self):
+        name = ".codex/config.toml"
+        self.write(name, self.codex_defaults)
+        self.git("add", "-f", "--", name)
+        self.write(name, "# local change\n")
+        self.assertTrue(audit(self.root)["passed"])
+        self.commit("Project defaults")
+        self.assertTrue(audit(self.root, self.base)["passed"])
+
+    def test_codex_defaults_reject_unreviewed_content_without_printing_it(self):
+        name = ".codex/config.toml"
+        for content in (self.codex_defaults.replace("xhigh", "medium"),
+                        self.codex_defaults.replace("gpt-6.3-astra", "other"),
+                        self.codex_defaults + "# local note\n",
+                        self.codex_defaults + '[mcp_servers.local]\ncommand = "example"\n'):
+            self.write(name, content)
+            self.git("add", "-f", "--", name)
+            self.write(name, self.codex_defaults)
+            result = audit(self.root)
+            self.assertEqual(result["findings"], [
+                {"path": name, "issue": "unreviewed_codex_settings"}
+            ])
+            self.assertNotIn("local note", str(result))
+
+    def test_later_correction_does_not_hide_codex_settings_in_history(self):
+        name = ".codex/config.toml"
+        self.write(name, self.codex_defaults + "# local note\n")
+        self.git("add", "-f", "--", name)
+        self.commit("Local change")
+        self.write(name, self.codex_defaults)
+        self.git("add", "--", name)
+        self.commit("Restore defaults")
+        result = audit(self.root, self.base)
+        self.assertFalse(result["passed"])
+        self.assertEqual(result["findings"], [
+            {"path": name, "issue": "unreviewed_codex_settings"}
+        ])
+
+    def test_other_codex_files_are_private_even_if_force_staged(self):
+        names = [".codex/local.toml", "scripts/.codex/config.toml", "docs/.codex/notes.md"]
+        for name in names:
+            self.write(name, self.codex_defaults)
+        self.git("add", "-f", "--", *names)
+        result = audit(self.root)
+        self.assertEqual(result["blobs_scanned"], 0)
+        self.assertCountEqual(result["findings"], [
+            {"path": name, "issue": "not_in_public_code_scope"} for name in names
+        ])
 
     def test_git_config_with_an_empty_value_survives_environment_restore(self):
         self.write("scripts/example.py", "VALUE = 1\n")
