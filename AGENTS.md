@@ -29,15 +29,13 @@ These instructions apply to the complete repository.
 
 - Perform story analysis, theme development, episode planning, scriptwriting,
   script polishing, and SDXL prompt writing directly in the active Codex task.
-- Use GPT-6.1 Sol (`gpt-6.1-sol`) with Extra High reasoning (`xhigh`) for
-  story analysis, first-person writing (initial adaptations and revisions),
-  and visual prompt writing in this Codex conversation, as requested by the
-  user. This supersedes the earlier GPT-6 Astra Max and GPT-5.6 Sol Extra High
-  preferences for those tasks.
-- Select the requested model and reasoning level in the Codex conversation
-  controls. Repository instructions do not switch the running model; do not
-  claim that this preference proves which model produced an artifact, relabel
-  existing artifacts, or invoke a separate paid API to satisfy it.
+- Use GPT-6.3 Astra (`gpt-6.3-astra`) with Extra High reasoning (`xhigh`) by
+  default for future Codex work on this project, including story analysis,
+  first-person writing and revisions, and visual prompts.
+- The project defaults are in `.codex/config.toml`. If the conversation
+  overrides them, use the model and reasoning controls to select them.
+  Do not infer which model produced an artifact from these defaults, relabel
+  existing artifacts, or invoke a separate paid API to satisfy this preference.
 - Do not call Capriole or another paid text-generation API unless the user
   explicitly requests the external API for that run. A previous API key or an
   external-provider configuration is not standing authorization for new calls.

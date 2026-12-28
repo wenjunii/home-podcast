@@ -17,6 +17,13 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+CODEX_CONFIG = ".codex/config.toml"
+# Pin the reviewed Git content, not whatever a sender has in their checkout.
+# Comments, extra keys and local server settings are not part of this export.
+PUBLIC_CODEX_DEFAULTS = (
+    b'model = "gpt-6.3-astra"\n'
+    b'model_reasoning_effort = "xhigh"\n'
+)
 ROOT_FILES = {".gitignore", ".gitattributes", "AGENTS.md", "README.md", "LICENSE", "pyproject.toml", "podcast.json", "storytelling.real-december.json"}
 PREFIXES = ("home_podcast/", "scripts/", "tests/", "config/", "contracts/", "prompts/", "docs/", "touchdesigner/", ".github/")
 EXTENSIONS = {".py", ".ps1", ".md", ".txt", ".json", ".jsonl", ".toml", ".yml", ".yaml"}
@@ -84,6 +91,8 @@ def read_blobs(root, oids):
 
 def allowed_path(name):
     parts = name.split("/")
+    if any(part.casefold() == ".codex" for part in parts):
+        return name == CODEX_CONFIG
     return (not SECRET.search(name.encode("utf-8")) and "\\" not in name and ":" not in name
         and all(p not in ("", ".", "..", ".git") and not p.casefold().startswith(".env") for p in parts)
         and (name in ROOT_FILES or name.startswith(PREFIXES) and Path(name).suffix in EXTENSIONS))
@@ -134,6 +143,8 @@ def audit(root=ROOT, base=None):
             issue = "oversized_public_source_file"
         elif SECRET.search(data):
             issue = "credential_shaped_content"
+        elif name == CODEX_CONFIG and data.replace(b"\r\n", b"\n") != PUBLIC_CODEX_DEFAULTS:
+            issue = "unreviewed_codex_settings"
         else:
             try:
                 text = data.decode("utf-8")

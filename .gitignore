@@ -33,6 +33,12 @@ episodes/**/audio/*-timeline.json
 .env
 .env.*
 
+# Only the reviewed project model and reasoning defaults are shared.
+.codex/
+!/.codex/
+/.codex/*
+!/.codex/config.toml
+
 # Local-first storytelling state is transferred through a PRIVATE handoff,
 # not published with code/docs. Existing public pilot artifacts stay intact.
 narrations/
