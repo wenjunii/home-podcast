@@ -23,7 +23,7 @@ NOTE_NAME = preflight.NOTE_NAME
 MANIFEST_NAME = "manifest.json"
 FORMAT = "recovered-homes-5090-code-handoff-v1"
 DEFERRED_FORMAT = "recovered-homes-5090-deferred-code-handoff-v1"
-SERIES = ("26-28", "28-30", "29-32", "30-34", "31-36", "32-38", "32-39", "34-41")
+SERIES = ("26-28", "28-30", "29-32", "30-34", "31-36", "32-38", "32-39", "34-41", "34-41-merged")
 PR_SUMMARIES = {
     26: "3080-only .41 preflight",
     27: "preflight handoff helper",
@@ -229,6 +229,15 @@ PR41_CANDIDATE = ReviewedPatch(
      ("A", "touchdesigner/exhibition_41_callbacks.py"), ("A", "touchdesigner/exhibition_41_controller.py"),
      ("A", "touchdesigner/exhibition_monitor.py")),
 )
+
+# The squash merge has the same patch bytes, but the candidate commit is
+# neither a dependency nor an acceptable substitute for the merged commit.
+PR41_MERGED = replace(
+    PR41_CANDIDATE, merged="127c7ff900f6c03fab66fc7a92511d09e7c56b07",
+    filename="08-pr41-curated-3080-exhibition.patch",
+)
+EXHIBITION_MERGED_PATCHES = EXHIBITION_PATCHES + (PR41_MERGED,)
+PR42_COMMIT = "610270366ac070ea5f725ac572657caf9adf3442"  # Receiver guide only.
 
 # Only the two reviewed #38 commits may supply these exact Git blobs.
 # Never open a local .codex file or relax the general path policies.
@@ -722,6 +731,68 @@ library HTML, native projects, session logs, weights or credentials included.
 """.encode("utf-8")
 
 
+def merged_exhibition_note(patches):
+    table = "\n".join(
+        f"| #{row['pull_request'] - 1} | {row['base']} | #{row['pull_request']} through #41 |"
+        for row in patches[:-1]
+    )
+    return f"""# Deferred 5090 code handoff | Merged PRs #34 through #41
+
+Prepared on the 3080. No transfer or receiver access is authorized by this
+package. Wait for separate user authorization before copying or staging.
+This is code only, not an update to the 5090 show, audio or native project.
+
+Eight actual merges are included. Use this folder instead of the earlier
+#34-#41 candidate. Never rename or apply a .hold file. The last patch comes
+from the actual #41 merge. PR #42 reproduces the earlier held snapshot and
+is not part of this eight-update set.
+
+- #34: isolated 3080 sampler transition rehearsal.
+- #35, #37, #39 and #40: sender-side handoff tools.
+- #36: offline .41 library builder and verification, not the library itself.
+- #38: GPT-6.3 Astra / Extra High project defaults and public-sync checks.
+  Preserve local overrides; only two reviewed project defaults are supplied.
+- #41: offline curation, separate 3080 exhibition player, private backup
+  verification and stability reporting code. No show assets are included.
+
+## After authorization only
+
+1. Compare the SHA-256 of manifest.json to the separate sender checksum.
+   Verify guide_sha256, all eight filenames, digests, sizes, exact changed
+   paths and the base/target chain. Stop if anything is unexpected.
+2. Inspect the receiver's HEAD, tree, working state and local edits first.
+   Use ONLY missing changes, in order. Do not pull or stack packages.
+
+| Already at | Exact commit | Missing updates in this package |
+| --- | --- | --- |
+{table}
+| #40 | {patches[-1]['base']} | #41 only |
+| #41 | {patches[-1]['merged_commit']} | None |
+| #42 | {PR42_COMMIT} | None |
+
+For a baseline before #33, see optional_prerequisites for the required
+earlier patches from the 26-28, 29-32 and 31-36 bundles. Those files are
+not included. For other baselines, local replays or newer versions, compare
+the tree and individual changes first. Stop on missing dependencies,
+unexplained differences or conflicts. Never overwrite local README, AGENTS,
+.gitignore or .codex/config.toml edits. Do not print private settings.
+
+3. Work only in a separate clean review worktree at the verified baseline.
+   For each selected patch run git apply --index --check --whitespace=error -- PATCH.
+   If authorized to stage, repeat without --check, then compare git write-tree
+   to that patch's expected_tree. Do not reset, force, commit or push.
+4. Run git diff --cached --check and py -3.10 -B -m scripts.check_public_sync.
+   Run the applicable handoff, public-sync, sampler, library and exhibition
+   fixture tests. Report results before any live checkout change.
+
+Keep all 5090 projects including .26 and its audio overlay, .25 rollback,
+.27 MCP test and newer versions intact. Do not start TouchDesigner, servers
+or models, change MCP or renderer settings, or run 3080 builders, verifiers
+or rebinders on the receiver. No personal settings, credentials, private
+story data, audio, native projects, model weights or session logs included.
+""".encode("utf-8")
+
+
 def finish_bundle(relative, target, payloads, manifest, guide, *, apply):
     manifest["guide_sha256"] = hashlib.sha256(guide).hexdigest()
     receipt = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
@@ -734,6 +805,34 @@ def finish_bundle(relative, target, payloads, manifest, guide, *, apply):
         "manifest_sha256": hashlib.sha256(receipt).hexdigest(),
         "local_files_written": len(files) if apply else 0,
     }
+
+
+def prerequisite_bundle(pr):
+    if pr <= 28:
+        return "5090-pr26-through-28-v1"
+    if pr <= 32:
+        return "5090-pr29-through-32-v1"
+    preflight.require(pr == 33, "Missing prerequisite package mapping.")
+    return "5090-pr31-through-36-v1"
+
+
+def checked_selection(root, label, prefix, selection, *, renumber=False):
+    """Validate original pinned records before assigning package-local filenames."""
+    filenames = [record.filename for record in selection]
+    if renumber:
+        filenames = [f"{i:02d}" + name[2:] for i, name in enumerate(filenames, 1)]
+    names = (*filenames, NOTE_NAME, MANIFEST_NAME)
+    preflight.require(len(set(names)) == len(names), "Duplicate handoff filename.")
+    root, relative, target = preflight.new_bundle_target(root, label, names)
+    base = prefix[-1].merged if prefix else BASE
+    payloads = checked_patches(root, base=base, reviewed_patches=selection)
+    for (record, _), filename in zip(payloads, filenames):
+        record["file"] = filename
+    verify_replay(root, payloads, base=base)
+    earlier = checked_patches(root, reviewed_patches=prefix) if prefix else []
+    if earlier:
+        verify_replay(root, earlier + payloads)
+    return relative, target, base, payloads, [record for record, _ in earlier]
 
 
 def prepare_deferred(root, label, *, series, apply):
@@ -758,23 +857,11 @@ def prepare_deferred(root, label, *, series, apply):
     preflight.require(candidate.pr == end and candidate.filename.endswith(".patch.hold"),
                       "The candidate patch must use a held filename.")
     selection = (*patches, candidate)
-    filenames = [record.filename for record in selection]
-    if series == "34-41":
-        filenames = [f"{i:02d}" + name[2:] for i, name in enumerate(filenames, 1)]
-    names = (*filenames, NOTE_NAME, MANIFEST_NAME)
-    root, relative, target = preflight.new_bundle_target(root, label, names)
-    base = prefix[-1].merged
-    all_payloads = checked_patches(root, base=base, reviewed_patches=selection)
-    for (record, _), filename in zip(all_payloads, filenames):
-        record["file"] = filename
+    relative, target, base, all_payloads, older = checked_selection(
+        root, label, prefix, selection, renumber=series == "34-41")
     merged = all_payloads[:-1]
-    earlier = checked_patches(root, reviewed_patches=prefix)
-    verify_replay(root, all_payloads, base=base)
-    verify_replay(root, earlier + all_payloads)
-    for record, _ in earlier:
-        pr = record["pull_request"]
-        group = "26-through-28" if pr <= 28 else "29-through-32" if pr <= 32 else "31-through-36"
-        record["separate_bundle"] = f"5090-pr{group}-v1"
+    for record in older:
+        record["separate_bundle"] = prerequisite_bundle(record["pull_request"])
     held = dict(all_payloads[-1][0])
     held["candidate_commit"] = held.pop("merged_commit")
     held["source_pr_url"] = f"https://github.com/wenjunii/home-podcast/pull/{end}"
@@ -803,7 +890,7 @@ def prepare_deferred(root, label, *, series, apply):
         "patches": [record for record, _ in merged],
         "held_candidate": held,
         "optional_prerequisites": {
-            "range": f"26-{start - 1}", "not_included": True, "patches": [record for record, _ in earlier],
+            "range": f"26-{start - 1}", "not_included": True, "patches": older,
         },
         "transfer_requires_fresh_user_authorization": True,
         "candidate_release_requires_matching_merged_parent_and_tree": True,
@@ -827,6 +914,7 @@ def prepare(root, label, *, apply=False, series="26-28"):
         "29-32": (REVIEWED_PATCHES, SAMPLER_PATCHES),
         "31-36": (LIBRARY_PREREQUISITES, LIBRARY_PATCHES),
         "32-39": (ASTRA_PREREQUISITES, ASTRA_MERGED_PATCHES),
+        "34-41-merged": (EXHIBITION_PREREQUISITES, EXHIBITION_MERGED_PATCHES),
     }[series]
     if series == "31-36":
         preflight.require(tuple(p.pr for p in prefix + selection) == tuple(range(26, 37))
@@ -838,14 +926,18 @@ def prepare(root, label, *, apply=False, series="26-28"):
                           and selection[-2] == PR38_MERGED
                           and all(p.filename.endswith(".patch") for p in selection),
                           "The 32-39 series requires eight merged patches, including the #38 merge.")
-    base = prefix[-1].merged if prefix else BASE
-    names = (*[p.filename for p in selection], NOTE_NAME, MANIFEST_NAME)
-    root, relative, target = preflight.new_bundle_target(root, label, names)
-    payloads = checked_patches(root, base=base, reviewed_patches=selection)
-    verify_replay(root, payloads, base=base)
+    if series == "34-41-merged":
+        preflight.require(tuple(p.pr for p in prefix) == tuple(range(26, 34))
+                          and tuple(p.pr for p in selection) == tuple(range(34, 42))
+                          and selection[4] == PR38_MERGED and selection[-1] == PR41_MERGED
+                          and all(p.filename.endswith(".patch") for p in selection),
+                          "The 34-41-merged series requires the actual #38 and #41 merges.")
+    relative, target, base, payloads, older = checked_selection(
+        root, label, prefix, selection, renumber=series == "34-41-merged")
     patches = [record for record, _ in payloads]
     manifest = {
-        "format": FORMAT, "series": series, "base": base, "target": patches[-1]["merged_commit"],
+        "format": FORMAT, "series": series.removesuffix("-merged"), "base": base,
+        "target": patches[-1]["merged_commit"],
         "unique_paths": len({path for record in patches for path in record["paths"]}),
         "patches": patches, "preparation_status": "local_only_not_transferred",
     }
@@ -854,28 +946,22 @@ def prepare(root, label, *, apply=False, series="26-28"):
         "credential_pattern_scan": "passed", "patch_digests": "matched_pinned_bytes",
         "code_blobs_scanned": sum(len(record["paths"]) for record in patches),
     }
-    earlier = checked_patches(root, reviewed_patches=prefix) if prefix else []
-    if earlier:
-        verify_replay(root, earlier + payloads)
-    older = [record for record, _ in earlier]
-
     # Manifest key order is part of each previously issued SHA-256.
-    if series in {"31-36", "32-39"}:
+    guides = {"31-36": library_note, "32-39": merged_astra_note, "34-41-merged": merged_exhibition_note}
+    if series in guides:
         for record in older:
-            record["separate_bundle"] = ("5090-pr26-through-28-v1" if record["pull_request"] <= 28
-                                         else "5090-pr29-through-32-v1")
+            record["separate_bundle"] = prerequisite_bundle(record["pull_request"])
         last = prefix[-1].pr
         verification["prerequisite_replay"] = f"verified_26_through_{last}_with_successors"
-        if series == "32-39":
+        if series in {"32-39", "34-41-merged"}:
             verification["pr38_settings"] = "matched_reviewed_project_defaults_only"
-        guide = merged_astra_note if series == "32-39" else library_note
         manifest.update(
             transfer_requires_fresh_user_authorization=True,
             receiver_contacted=False, receiver_changes=0, native_changes=0, github_writes=0,
             optional_prerequisites={"range": f"26-{last}", "not_included": True, "patches": older},
             verification=verification,
         )
-        return finish_bundle(relative, target, payloads, manifest, guide(patches), apply=apply)
+        return finish_bundle(relative, target, payloads, manifest, guides[series](patches), apply=apply)
 
     manifest.update(verification=verification, receiver_contacted=False, native_changes=0, github_writes=0)
     if older:
@@ -890,7 +976,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT, help="Local sender checkout")
     parser.add_argument("--series", choices=SERIES, default="26-28",
-                        help="Reviewed inclusive PR range (default: 26-28)")
+                        help="Use 34-41-merged for eight merges; 34-41 retains the held #41 snapshot (default: 26-28)")
     parser.add_argument("--label", required=True, help="Fresh label for a private code-only handoff")
     parser.add_argument("--apply", action="store_true", help="Write a fresh local bundle; never transfer")
     args = parser.parse_args(argv)
