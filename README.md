@@ -73,45 +73,42 @@ files, comments and extra settings. Keep personal overrides outside the repo.
 
 #### Prepare the 5090 code handoff without syncing it
 
-On the 3080, preview the #32–#38 snapshot. It contains **six merged
-patches (#32–#37)** and a separate **held draft of #38**:
+On the 3080, use `32-39` for **all eight merged updates, #32 through #39**.
+Start with a preview:
 
 ```powershell
-py -3.10 -B -m scripts.prepare_5090_code_handoff --series 32-38 --label 5090-pr32-through-38-candidate-v2
+py -3.10 -B -m scripts.prepare_5090_code_handoff --series 32-39 --label 5090-pr32-through-39-v2
 ```
 
-Preview checks the exact commits, paths, file contents and patch hashes,
-replays the changes in a temporary Git index and prints the manifest
-checksum. It needs the original draft commit as well as the merged history.
-If either is missing, it stops without fetching or writing a package. Add
-`--apply` with an unused label to write six `.patch` files, one `.patch.hold`,
+The preview prints the manifest checksum. It checks the pinned commits,
+file contents and patch hashes, then replays the patches in a temporary
+Git index. It uses only local merged history, not working files, old
+packages or draft commits. Missing history stops the build without a fetch.
+
+Add `--apply` with an unused label to write eight `.patch` files,
 `manifest.json` and `START-HERE.md` under the ignored
 `work/cross-pc-prep-LABEL/` folder. Neither mode contacts the receiver or
 overwrites an existing package.
 
-**Do not apply the held file.** This snapshot always ends at #37, even
-after #38 merges. Its separate #38 draft records the GPT-6.3 Astra / Extra
-High defaults from Git, never the sender's local Codex settings. After a
-merge, verify the checks, parent and tree and prepare a new merged export.
-Preserve any receiver edits to `.codex/config.toml`, README and AGENTS.
+The patches contain sender tools, 3080 sampler and transition rehearsal
+builders, offline story library code, tests and the reviewed #38 project
+defaults. The builder verifies the exact Git contents of `.gitignore` and
+`.codex/config.toml` for #38. No private library, recordings, story data,
+TOEs, credentials or personal settings are included.
 
-The patches include the handoff tools, sampler and transition rehearsal
-builders, and offline story library code and tests. No private index, library
-HTML, playlist drafts, recordings, TOEs, credentials or machine settings are
-included. Do not run the 3080 builders or verifiers on the 5090.
+**Wait for separate authorization before transfer or staging.** Verify the
+manifest checksum against the sender's result. Check the receiver commit,
+tree and local edits first. Stage only missing changes in a separate clean
+review worktree. At the exact #37 merge, only #38 and #39 are missing; at
+#38, only #39 is missing. For baselines before #31, the manifest lists the
+required earlier patches in the separate #26–#28 and #29–#32 packages.
+Do not stack overlapping packages or run 3080 builders on the 5090.
+Preserve receiver README, AGENTS and Codex settings, the show and audio overlay.
 
-**Wait for separate authorization to transfer or stage anything.** Later,
-verify the manifest checksum against the sender's result. Check the receiver
-commit and local edits before staging only the missing changes in a clean
-review worktree. A receiver at the exact #36 merge only needs #37 from
-this package. For a baseline before #31, the manifest lists prerequisites
-from the separate #26–#28 and #29–#32 packages. Their files are not needed
-to rebuild this package and are not copied into it.
-
-Use `--series 31-36` for the previous six merged updates. Both that series
-and `32-38` include the actual #34 merge. The historical `30-34` keeps the
-original #34 draft held. The `26-28` (default), `28-30` and `29-32` options
-are unchanged. Preserve the 5090 show and audio overlay.
+**Historical snapshots:** `32-38` still ends at #37 with the draft of #38
+held separately. `30-34` similarly holds the original #34 draft. Never
+rename or apply a `.patch.hold` file. Use `32-39` for the actual merges.
+The `26-28` (default), `28-30`, `29-32` and `31-36` options are unchanged.
 
 For **only PR #26**, the original single-patch sender command still works:
 
