@@ -404,6 +404,69 @@ class CodeHandoffTests(unittest.TestCase):
         self.assertIn(f"| #38 | `{head}` | #39 only |".encode(), guide)
         self.assertIn(f"| #39 | `{last.merged}` | None |".encode(), guide)
 
+    def test_exhibition_rejects_a_draft_38_or_unheld_41(self):
+        series = handoff.EXHIBITION_PATCHES
+        candidate = handoff.PR41_CANDIDATE
+        self.assertEqual(series[-1].merged, "2a8a0a7ff74eee0e54b65ae75cd6ee4298996d0c")
+        self.assertEqual(candidate.merged, "19c2ea9cbc77b98e112496adee0c2af6a580a9eb")
+        draft = replace(handoff.PR38_CANDIDATE, filename=series[4].filename)
+        for changes in (
+            {"EXHIBITION_PATCHES": (*series[:4], draft, *series[5:])},
+            {"PR41_CANDIDATE": replace(candidate, filename="08-pr41.patch")},
+            {"EXHIBITION_PATCHES": (*series[:-1], candidate)},
+        ):
+            with patch.multiple(handoff, **changes), self.assertRaises(preflight.PreparationError):
+                handoff.prepare(self.root, "unsafe", series="34-41", apply=True)
+        self.assertFalse((self.root / "work").exists())
+
+    def test_exhibition_stops_at_40_and_replays_41_only_as_a_hold(self):
+        history = list(self.reviewed)
+        for pr in range(29, 42):
+            history.append(self.add_reviewed_patch(pr, history[-1].merged))
+        candidate = replace(history[-1], filename="08-pr41.patch.hold")
+        self.write("README.md", "Local only.\n")
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        with patch.multiple(handoff, EXHIBITION_PREREQUISITES=tuple(history[:8]),
+                            EXHIBITION_PATCHES=tuple(history[8:-1]), PR38_MERGED=history[12],
+                            PR41_CANDIDATE=candidate):
+            preview = handoff.prepare(self.root, "exhibition", series="34-41")
+            self.assertEqual(preview["local_files_written"], 0)
+            self.assertFalse((self.root / "work").exists())
+            result = handoff.prepare(self.root, "exhibition", series="34-41", apply=True)
+            with self.assertRaisesRegex(preflight.PreparationError, "already exists"):
+                handoff.prepare(self.root, "exhibition", series="34-41", apply=True)
+        self.assertEqual(before, index.read_bytes())
+        self.assertEqual(result["manifest_sha256"], preview["manifest_sha256"])
+        self.assertEqual(result["merged_through"], 40)
+        self.assertEqual(result["target"], history[-2].merged)
+        self.assertEqual(result["base"], history[7].merged)
+        self.assertEqual([r["pull_request"] for r in result["patches"]], list(range(34, 41)))
+        self.assertEqual(result["optional_prerequisites"]["range"], "26-33")
+        prereqs = result["optional_prerequisites"]["patches"]
+        self.assertEqual(prereqs[-2]["separate_bundle"], "5090-pr29-through-32-v1")
+        self.assertEqual(prereqs[-1]["separate_bundle"], "5090-pr31-through-36-v1")
+        self.assertFalse(result["receiver_contacted"])
+        self.assertEqual(result["network_calls"], 0)
+        self.assertTrue(result["transfer_requires_fresh_user_authorization"])
+        held = result["held_candidate"]
+        self.assertEqual(held["status"], "hold_open_unmerged")
+        self.assertFalse(held["may_apply"])
+        self.assertNotIn("merged_commit", held)
+        self.assertEqual(held["candidate_commit"], candidate.merged)
+        self.assertEqual(held["expected_tree"], self.trees[-1])
+        target = self.root / result["bundle"]
+        for i, row in enumerate([*result["patches"], held], 1):
+            original = history[i + 7]
+            self.assertTrue(row["file"].startswith(f"{i:02d}-pr{original.pr}."))
+            self.assertEqual((target / row["file"]).read_bytes(), self.patches[original.filename])
+        self.assertEqual(len(list(target.glob("*.patch"))), 7)
+        self.assertEqual(held["file"], candidate.filename)
+        guide = (target / handoff.NOTE_NAME).read_bytes()
+        self.assertEqual(hashlib.sha256(guide).hexdigest(), result["guide_sha256"])
+        self.assertIn(b"Never rename, apply or stage", guide)
+        self.assertIn(f"| #40 | {result['target']} | None |".encode(), guide)
+
     def test_committed_blob_scan_checks_lines_omitted_from_diff(self):
         prefix = "sk" + "-" + "synthetic" * 4 + "\n" + "Unchanged fixture.\n" * 6
         self.write("README.md", prefix + "Before.\n")

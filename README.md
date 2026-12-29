@@ -73,8 +73,42 @@ files, comments and extra settings. Keep personal overrides outside the repo.
 
 #### Prepare the 5090 code handoff without syncing it
 
-On the 3080, use `32-39` for **all eight merged updates, #32 through #39**.
-Start with a preview:
+On the 3080, use `34-41` to reproduce the private handoff prepared while
+[PR #41](https://github.com/wenjunii/home-podcast/pull/41) was open.
+**Seven merged patches (#34–#40) and one held reference (#41)** are
+included. This is code only, not a transfer or a 5090 playback upgrade.
+
+```powershell
+py -3.10 -B -m scripts.prepare_5090_code_handoff --series 34-41 --label 5090-pr34-through-41-candidate-v2
+```
+
+The preview prints the manifest SHA-256 without creating a package. It
+requires the local merged history and the exact reviewed #41 branch commit
+`19c2ea9`. Missing or different Git objects stop the build without a fetch.
+It scans all 51 changed file versions across 34 paths, checks the reviewed
+#38 settings, and replays the changes in a temporary Git index from both
+#33 and #25. No old bundle, local settings or working files supply patches.
+
+Add `--apply` to the same command with an unused label to create a new
+ignored `work/cross-pc-prep-LABEL/` folder containing the seven patches,
+`08-pr41-curated-3080-exhibition.patch.hold`, `manifest.json` and
+`START-HERE.md`. Keep the checksum separately. Nothing is sent to the 5090.
+
+**Never rename, stage or apply the held file.** It contains the offline
+curator, exhibition player and backup/monitoring changes. Even after #41
+merges, this command reproduces the original snapshot ending at #40.
+Before including #41, check the merge against the recorded parent and
+tree and prepare a fresh merged package. If either differs, review again.
+
+Wait for separate authorization before inspecting or updating the receiver.
+At the exact #39 merge, only #40 is missing from the merged sequence;
+at #40, none is missing. Before #33, consult `optional_prerequisites` for
+the missing #26–#33 patches in the separate `26-28`, `29-32` and `31-36`
+packages. Do not stack overlapping updates. Follow `START-HERE.md` in a
+clean review worktree and preserve local edits and all 5090 playback assets.
+
+**Earlier merged snapshot (#32–#39).** To reproduce that package without
+any open-branch commits, start with a preview:
 
 ```powershell
 py -3.10 -B -m scripts.prepare_5090_code_handoff --series 32-39 --label 5090-pr32-through-39-v2
