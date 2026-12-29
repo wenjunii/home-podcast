@@ -177,6 +177,29 @@ class StoryIndexTests(unittest.TestCase):
         with self.assertRaisesRegex(index.IndexErrorDetail, "not an approved"):
             index.build_data(self.root, editorial)
 
+    def test_long_sets_must_opt_in_to_a_bounded_target_and_recompute_the_clock(self):
+        from scripts.prepare_41_sampler_review import rehearsal_clock
+        data = index.build_data(self.root, self.editorial)
+        self.assertNotIn("target_minutes", data["sampler"])
+        rows = [dict(row, duration_ms=250_000, out_ms=row["in_ms"] + 250_000, caption_count=1)
+                for row in data["stories"]]
+        draft = self.editorial["sampler"]
+        for bad in (True, 15.5, 181, 14, "30", None):
+            with self.subTest(bad=bad), self.assertRaisesRegex(index.IndexErrorDetail, "whole-minute"):
+                index.draft_sampler({"sampler": dict(draft, target_minutes=bad)}, rows)
+        for sampler in (draft, dict(draft, target_minutes=16, duration_ms=600_001)):
+            with self.assertRaisesRegex(index.IndexErrorDetail, "Select 10"):
+                index.draft_sampler({"sampler": sampler}, rows)
+        data["sampler"] = index.draft_sampler({"sampler": dict(draft, target_minutes=30)}, rows)
+        data["show_duration_ms"] = rows[-1]["out_ms"]
+        captions = [dict(narration_id=s["id"], start_ms=s["in_ms"], end_ms=s["out_ms"], text="Cue")
+                    for s in rows]
+        player, slices = rehearsal_clock(data, captions)
+        self.assertEqual(len(slices), 4)
+        self.assertEqual(player["duration_ms"], 1_003_000)
+        self.assertEqual(player["captions"][-1]["end_ms"], player["duration_ms"])
+        self.assertEqual(player["chapters"][1]["start_ms"], 251_000)
+
     def test_label_and_private_input_scope_are_checked_before_use(self):
         with self.assertRaisesRegex(index.IndexErrorDetail, "short, non-secret label"):
             index.prepare(self.root, self.editorial_path, "../outside", apply=True)

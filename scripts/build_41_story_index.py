@@ -24,6 +24,7 @@ FORMAT = "recovered-homes-41-story-index-v1"
 MAX_REVIEW_BYTES = 4 * 1024 * 1024
 MIN_SET_MS = 600_000
 MAX_SET_MS = 900_000
+MAX_CURATED_MINUTES = 180
 
 THEME_LABELS = {
     "physical-home": "Home and place",
@@ -139,7 +140,7 @@ def indexed_assignments(editorial, expected_ids):
     return indexed
 
 
-def story_record(root, story, assignment, scenes, captions):
+def story_record(root, story, assignment, scenes, captions, *, performance=False):
     number, key = story["number"], h.safe_name(story["narration_id"])
     require("/" not in key, "Invalid narration ID.")
     relative = f"narrations/real-december/{key}"
@@ -173,7 +174,7 @@ def story_record(root, story, assignment, scenes, captions):
     require(0 < duration < 300_000 and duration == story["narration_duration_ms"]
             and story["gap_after_ms"] == show.GAP_MS and scenes[key] and captions[key],
             f"Story {number}: invalid full narration, scene or caption timing.")
-    return {
+    record = {
         "number": number, "id": key, "source_story_id": source["source_story_id"],
         "title": story["title"], "in_ms": story["start_ms"], "out_ms": story["content_end_ms"],
         "duration_ms": duration, "gap_ms": story["gap_after_ms"],
@@ -185,12 +186,31 @@ def story_record(root, story, assignment, scenes, captions):
         "source_job_digest": source_hash, "adaptation_digest": adaptation_hash,
         "caption_count": captions[key], "scenes_per_visual_path": scenes[key],
     }
+    if performance:
+        # Use reviewed delivery direction, not a guess about the speaker's identity.
+        sections = adaptation["sections"]
+        record["performance"] = {
+            "energy": adaptation["narrator_profile"]["energy"],
+            "intensity": round(100 * sum(s["delivery"]["intensity"] for s in sections) / len(sections)),
+            "pace": sections[0]["delivery"]["pace"],
+        }
+    return record
 
 
 def clean_text(value, limit, message):
     require(isinstance(value, str) and 0 < len(value.strip()) <= limit
             and not any(ord(ch) < 32 for ch in value), message)
     return value.strip()
+
+
+def set_limit_ms(sampler):
+    """An explicit curated target opts in to longer rehearsals. Never trust a supplied clock."""
+    if "target_minutes" not in sampler:
+        return MAX_SET_MS
+    minutes = sampler["target_minutes"]
+    require(type(minutes) is int and MAX_SET_MS // 60_000 <= minutes <= MAX_CURATED_MINUTES,
+            "Choose a whole-minute target from 15 to 180 minutes.")
+    return minutes * 60_000
 
 
 def draft_sampler(editorial, indexed):
@@ -219,22 +239,24 @@ def draft_sampler(editorial, indexed):
             "program_note": note,
         })
         elapsed = end
-    require(MIN_SET_MS <= elapsed <= MAX_SET_MS,
-            "Select 10 to 15 minutes of full approved narrations including the between-story gaps.")
+    limit = set_limit_ms(sampler)
+    require(MIN_SET_MS <= elapsed <= limit,
+            f"Select 10 to {limit // 60_000} minutes of full approved narrations including the between-story gaps.")
     return {
         "title": title, "status": "awaiting cue-sheet review", "duration_ms": elapsed,
+        **({"target_minutes": sampler["target_minutes"]} if "target_minutes" in sampler else {}),
         "gap_between_ms": show.GAP_MS, "trailing_gap_ms": 0, "cues": cues,
     }
 
 
-def build_data(root, editorial):
+def build_data(root, editorial, *, performance=False):
     playlist, scenes, captions, exports = load_playback(root)
     rows = playlist["stories"]
     vocabulary = json_object(h.checked_path(root, "config/themes.json"))["themes"]
     require({row["slug"] for row in vocabulary} == set(THEME_LABELS), "The theme vocabulary has changed.")
     assignments = indexed_assignments(editorial, {row["narration_id"] for row in rows})
     stories = [
-        story_record(root, row, assignments[row["narration_id"]], scenes, captions)
+        story_record(root, row, assignments[row["narration_id"]], scenes, captions, performance=performance)
         for row in rows
     ]
     require(sum(row["duration_ms"] + row["gap_ms"] for row in stories) == playlist["duration_ms"],

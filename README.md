@@ -207,6 +207,10 @@ playback. Start only one selected StreamDiffusionTD server for live images.
 Use `.40` as the untouched rollback; this update is not a 4090/5090 migration.
 The native deliveries, exact playback files and private backups are local.
 
+For a changing running order, use the separate [3080 exhibition
+player](#3080-exhibition-player). For a shorter, repeatable program,
+[curate a playlist offline](#curate-a-playlist-offline). Neither replaces .41.
+
 #### Read-only `.41` playback preflight
 
 From the checkout, with the approved local playback files in place:
@@ -300,12 +304,39 @@ not rendered images. Keep the library, receipts and drafts private.
   private JSON, without audio or approval. **Load draft** replaces the
   current selection. Save before changing browsers or moving the library;
   local file storage may be unavailable or specific to that file.
-- To check a 10–15 minute selection for rehearsal, put its JSON under
+- To check a selection for rehearsal, put its JSON under
   `work/storytelling-real-december/` and use it as `--editorial` below.
   The browser uses titles as placeholder program notes. Review the notes
   and sequence before building. The exact clock includes one second
   between stories; browser preview timing may vary with file loading.
   This does not change the approved show or grant listening approval.
+
+#### Curate a playlist offline
+
+New library builds include **Curate** in the header and **Curate a playlist**
+inside **My playlist**. Earlier pages stay in place and can still be verified.
+Use a fresh label such as `story-library-curated-v2` with the library builder
+above. Try **Family and inheritance**, **30 minutes**, seed **2013**, with
+other themes off. For the current .41 index this selects 21 whole stories
+with 20 one-second pauses, exactly 30:00.
+
+1. Choose all themes or one reviewed theme. The curator considers the full
+   collection, not the search results. Choose a limit of 15–180 whole minutes.
+   It finds the closest fit at or below that limit, using at most one recording
+   per archive source. Short themes can leave unused time. **Allow other
+   themes** keeps the direct matches and fills the remaining time separately.
+2. Preview the order, cue times and exact total. **New mix** changes the seed.
+   The same settings and index reproduce the starting mix. The order favors
+   variety in reviewed places, themes, delivery energy and intensity, speaking
+   rate and scene pacing. It does not classify speakers or generate new media.
+3. **Use this playlist** (or **Replace playlist**) opens the editable order.
+   Save your current draft before replacing it. The saved order, not the seed,
+   is used for rehearsal, so manual edits survive. Use **Play all** to audition.
+4. **Save draft** exports the private cue JSON, not a TouchDesigner project.
+   Curated drafts retain their explicit upper limit; earlier or manual-only
+   drafts keep the 10–15 minute rule. All rehearsals require at least ten
+   minutes. Shorter sets still play in the library. Review the draft, then
+   follow the listening and separate native approval steps below.
 
 #### Build a private listening rehearsal and separate TouchDesigner sampler
 
@@ -321,6 +352,12 @@ Add `--apply` to write a fresh ignored folder under
 locally for chapter jumps, synced captions, and three lossless audio modes.
 The tracks use full approved takes and one-second gaps, with no trailing
 silence. The preview and build do not generate or upload media.
+
+The .41 rehearsal builder uses the project's cached FFmpeg 9.0.2 directly.
+For a full local test run, also put that build's `bin` directory first on the
+**test process** search path. Older Anaconda FFmpeg builds can lack the
+`alimiter` latency and `amix` normalize options used by the audio tests.
+No system-wide PATH change is needed.
 
 For **What We Carry Home** or a future approved themed sampler, preview the
 separate 3080 native build against the same cue JSON and saved rehearsal.
@@ -362,6 +399,96 @@ progress, and passive output TOP cook observations. A cook does not prove that
 new pixels arrived or that the image follows the current prompt. Keep both
 renderers stopped for the first pass. For the later live visual check, start
 only the selected renderer. Neither builder starts TouchDesigner or a server.
+
+#### 3080 exhibition player
+
+Close the other show. In TouchDesigner **2025.32820**, open
+`work/storytelling-real-december/audience-index/exhibition-136-3080-v1/recovered-exhibition-1.toe`
+on the original 3080. This edition was reviewed with StreamDiffusionTD. It
+starts paused. Keep the original .41 media in place and run only one renderer.
+Press **Play** in Show Control.
+
+- **Playlist → Exhibition Shuffle** plays 135 distinct histories per pass in
+  short thematic groups. Two of the 136 recordings tell the same history;
+  they alternate between passes. The opening 12 histories avoid the previous
+  pass's last 12. **Shuffle Remaining Stories** keeps the played portion.
+- Turn shuffle off for all 136 recordings in the original order. Switching
+  keeps the current story. **Restart Playlist** returns to the start and
+  pauses. **Random Seeds Each Loop** controls images independently of order.
+- **Exhibition Position** tracks the running order. **Jump to Story** uses
+  original recording numbers. **Source Clock Seconds** can jump during the
+  one-second separators as the player seeks on the original audio. The outgoing
+  picture stays through the gap and blends into the next story at its start.
+
+To rehearse a loop quickly, turn shuffle off, enable looping and jump to
+recording 136. Check the change to 1 for uninterrupted speech, captions and
+image interpolation. Close this edition and open `podcast.41.toe` to return
+to the original show.
+
+To preview a **new** edition, use the private .41 editorial JSON and an
+unused label. Add `--apply` only for a new build on the 3080. It checks the
+parent show, all three visual paths and their joins, then builds a separate
+paused player with the installed offline tools. A new build needs its own
+live review. Never move an edition or reuse an approval from another build.
+
+```powershell
+py -3.10 -B -m scripts.prepare_41_exhibition --editorial PATH --label exhibition-136-3080-v2
+```
+
+#### Verify the private playback backups
+
+The 21-story sampler has its own mirror. The exhibition backup is a small
+layer sharing the original `show-41-2026-11-24` mirror. Keep both exhibition
+folders side by side under `work/private-handoffs/`. Check them without
+opening TouchDesigner, restoring files or running code from the backups:
+
+```powershell
+py -3.10 -B -m scripts.backup_41_sampler --backup family-and-inheritance-30m-2013-v1 --verify
+py -3.10 -B -m scripts.backup_41_exhibition --verify
+```
+
+For either check, add `--manifest-sha256 SHA256` with the digest saved
+separately at creation. A mismatch stops the check before reading the
+inventory. The exhibition check verifies both the 8-file layer and the 37
+shared files. Follow the private `RESTORE.txt` for the original paths;
+do not open a backed-up .toe directly.
+
+To preview a fresh backup of an approved build, use its exact
+`live-approval.json` digest. Add `--apply` only after checking the preview.
+These commands refuse existing destinations and do not grant approval.
+
+```powershell
+py -3.10 -B -m scripts.backup_41_sampler --label family-and-inheritance-30m-2013-td --backup sampler-copy-v2 --approval-sha256 SHA256
+py -3.10 -B -m scripts.backup_41_exhibition --name exhibition-copy-v2 --approval-sha256 SHA256
+```
+
+#### Optional exhibition stability check
+
+In the approved v1 exhibition's Python Textport, once the controller has
+loaded, start a read-only observer. This does not start playback or servers.
+
+```python
+import runpy
+from pathlib import Path
+watch_script = Path(project.folder).resolve().parents[3] / "touchdesigner" / "exhibition_monitor.py"
+exhibition_watch = runpy.run_path(str(watch_script))["start"](app, project, op, run)
+```
+
+Stop early with `exhibition_watch.stop()`. Otherwise observation ends after
+eight hours of wall time, including pauses. Stopping observation does not
+stop the show. From the repository, inspect the latest log:
+
+```powershell
+py -3.10 -B -m scripts.report_41_exhibition
+```
+
+Use `--session session-….jsonl` to select an earlier filename under
+`work/storytelling-real-december/exhibition-stability/`. Check observed play
+time, clock differences, automatic changes, complete orders and warnings.
+The live spot check covered about 4½ minutes and two story changes with no
+flags. It did **not** cover a full loop or eight hours. Offline join checks
+and TOP cook counters cannot confirm audio quality or new rendered frames.
+Logs, approvals, project files and media stay private.
 
 ### Preserved 3080 136-story continuous-image edition (.40)
 

@@ -176,6 +176,45 @@ dialog::backdrop{background:#08292177;backdrop-filter:blur(3px)}
 .queue-row.active{background:var(--sage)}
 .drawer-foot .flex{flex-wrap:wrap;margin-top:15px}
 #notice{color:#823d21}
+#curator{margin:auto;width:min(850px,94vw);height:min(620px,94dvh);border-radius:18px;box-shadow:0 22px 70px #072a2455}
+#curator h2{font-size:33px}
+.mix-head,.mix-foot{padding:18px 24px;flex:none}
+.mix-head{border-bottom:1px solid var(--faint)}
+.mix-head .eyebrow{color:var(--rust);margin-bottom:5px}
+.mix-body{display:grid;grid-template-columns:310px minmax(0,1fr);min-height:0;flex:1}
+.mix-controls{padding:22px 24px;background:var(--paper)}
+.mix-controls label{display:block;font-size:14px;font-weight:600}
+.mix-controls select,.mix-controls input[type=number]{background:var(--white);width:100%;border-radius:8px;
+  border:1px solid #b7c5b7;padding:8px 10px;font-size:15px;margin-top:5px;min-height:40px}
+.mix-controls .mix-check{display:flex;gap:8px;margin:10px 0 18px;font-weight:400;align-items:flex-start}
+.mix-check input{accent-color:var(--green);width:16px;height:16px;margin:3px 0;flex:none}
+#length-options{margin:8px 0 18px;gap:6px}
+#length-options button{background:var(--white);border:1px solid var(--faint);border-radius:9px;flex:1;
+  font:14px var(--mono);padding:7px 0}
+#length-options button[aria-pressed=true]{background:var(--green);color:white}
+#another{height:40px;flex:none;margin-top:5px}
+.mix-controls p,.mix-foot p,#recipe-label{font-size:13px;color:var(--muted)}
+.mix-controls p{margin-top:14px}
+.mix-preview{display:flex;flex-direction:column;min-height:0}
+.mix-summary{padding:16px 22px;border-bottom:1px solid var(--faint);background:var(--sage)}
+#mix-total{font:23px var(--serif);letter-spacing:-.5px}
+#mix-detail{font-size:13px;margin-top:5px}
+#mix-list{padding:0 20px;list-style:none}
+#mix-list li{padding:12px 0;border-bottom:1px solid var(--faint);align-items:baseline}
+#mix-list .item-title{white-space:normal;font-size:17px}
+#mix-list .mono{font-size:13px}
+.mix-foot{border-top:1px solid var(--faint)}
+.mix-foot .btn{flex:none}
+.mix-foot p{max-width:57%}
+#curate .ico{width:17px}
+@media(max-width:720px){
+  .mix-body{display:block;overflow-y:auto}
+  .mix-head,.mix-controls,.mix-foot{padding:14px 16px}
+  .mix-foot{flex-wrap:wrap}
+  .mix-foot p{max-width:100%}
+  #curator h2{font-size:27px}
+  #mix-list .item-sub{flex-wrap:wrap}
+}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);max-width:min(90vw,680px);padding:11px 20px;border-radius:16px;background:#0f3c34;color:white;box-shadow:0 5px 15px #0002;z-index:3;font-size:14px}
 #browse{display:none}
 @media(min-width:1580px){
@@ -308,6 +347,7 @@ dialog::backdrop{background:#08292177;backdrop-filter:blur(3px)}
     <nav class="flex" aria-label="Library tools">
       <button class="btn" id="browse" aria-label="Browse stories"><svg class="ico"><use href="#i-search"/></svg><span class="nav-label">Browse</span></button>
       <button class="btn" id="saved" aria-label="Show bookmarks" aria-pressed="false"><svg class="ico bookmark"><use href="#i-mark"/></svg><span class="nav-label">Bookmarks</span><span id="saved-count" class="count">0</span></button>
+      <button class="btn" id="curate" aria-label="Curate a playlist" title="Curate a playlist"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3c6 0 6 12 12 12h3m-3-3 3 3-3 3M3 18h3c2 0 3-1 4-3m4-6c1-2 2-3 4-3h3m-3-3 3 3-3 3"/></svg><span class="nav-label">Curate</span></button>
       <button class="btn strong" id="playlist" aria-label="My playlist"><svg class="ico"><use href="#i-list"/></svg><span class="nav-label">My playlist</span><span id="set-count" class="count">0</span></button>
     </nav>
   </div>
@@ -482,6 +522,7 @@ dialog::backdrop{background:#08292177;backdrop-filter:blur(3px)}
     <input type="text" id="set-name" maxlength="160" placeholder="Name this playlist" aria-label="Playlist name" autocomplete="off" spellcheck="false">
     <div class="pair"><p id="set-total"></p><button class="btn strong" id="start-set"><svg class="ico"><use href="#i-play"/></svg>Play all</button></div>
     <p id="set-status" class="muted"></p>
+    <div class="pair"><span id="recipe-label"></span><button class="link" id="remix">Curate a playlist</button></div>
   </div>
   <div class="scroll" id="queue"></div>
   <div class="drawer-foot">
@@ -493,6 +534,33 @@ dialog::backdrop{background:#08292177;backdrop-filter:blur(3px)}
     </div>
     <p id="notice" role="status"></p>
   </div>
+</dialog>
+<dialog id="curator" aria-labelledby="curator-title">
+  <div class="pair mix-head">
+    <div><div class="eyebrow">Recovered Homes · .41</div><h2 id="curator-title">Curate a playlist</h2></div>
+    <button class="icon-btn" id="mix-close" aria-label="Close curator"><svg class="ico"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="mix-body">
+    <section class="mix-controls scroll" aria-label="Playlist settings">
+      <label for="mix-theme">Theme</label>
+      <select id="mix-theme"><option value="">All themes</option></select>
+      <label class="mix-check"><input id="mix-fill" type="checkbox">Allow other themes to fill spare time</label>
+      <label for="minutes">Time limit in minutes</label>
+      <input type="number" id="minutes" value="15" min="15" max="180" step="1" required>
+      <div id="length-options" class="flex" role="group" aria-label="Preset minutes">
+        <button>15</button><button>30</button><button>60</button><button>90</button><button>120</button>
+      </div>
+      <label for="mix-seed">Seed</label>
+      <div class="flex"><input type="number" id="mix-seed" min="0" max="999999999" step="1" required>
+        <button class="btn" id="another">New mix</button></div>
+      <p>Keep the seed and settings to repeat a mix. Stories play in full, with one second between them.</p>
+    </section>
+    <section class="mix-preview" aria-label="Suggested order">
+      <div class="mix-summary" role="status"><p id="mix-total"></p><p id="mix-detail"></p></div>
+      <ol id="mix-list" class="scroll" tabindex="0"></ol>
+    </section>
+  </div>
+  <div class="pair mix-foot"><p id="mix-note"></p><button class="btn strong" id="use-mix">Use this playlist</button></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
 <noscript>This private listening page needs JavaScript to play the local recordings.</noscript>

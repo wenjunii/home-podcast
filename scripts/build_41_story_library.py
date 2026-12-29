@@ -21,7 +21,9 @@ from scripts.story_library_41_client import CLIENT
 from scripts.story_library_41_page import PAGE
 
 ROOT = Path(__file__).resolve().parents[1]
-FORMAT = "recovered-homes-41-story-library-v1"
+LEGACY_FORMAT = "recovered-homes-41-story-library-v1"
+LEGACY_SHELL_SHA = "58dfc95a203812dbdec19f6dc8470be112d42ffb0318cb050f659add5eb47c56"
+FORMAT = "recovered-homes-41-story-library-v2"
 BARS = 176
 require = show.require
 
@@ -75,15 +77,27 @@ def story_cues(data, plans):
                                     "source_story_id", "source_job_digest", "adaptation_digest")},
             "captions": [{**times(c), "text": c["text"]} for c in captions[key]],
             "scenes": [{**times(s), "prompts": p} for s, p in scenes[key]],
+            **({"performance": row["performance"]} if "performance" in row else {}),
             "waves": {},
         })
     return stories
 
 
-def render_page(model):
+def render_page(model, shell=None):
     # Insert data last. Even a literal closing script tag must stay inert.
     payload = json.dumps(model, ensure_ascii=True, separators=(",", ":")).replace("<", r"\u003c")
-    return PAGE.replace("@@CLIENT@@", CLIENT).replace("@@LIBRARY@@", payload).encode("utf-8")
+    template = PAGE.replace("@@CLIENT@@", CLIENT) if shell is None else shell
+    return template.replace("@@LIBRARY@@", payload).encode("utf-8")
+
+
+def legacy_shell(page):
+    """Verify the frozen v1 code separately; rebuild its embedded data from approved assets."""
+    require(page.stat().st_size <= 8 * 1024 * 1024, "Unexpected legacy library size.")
+    head, tag, rest = page.read_bytes().partition(b'id="library-data">')
+    _, end, tail = rest.partition(b"</script>")
+    shell = head + tag + b"@@LIBRARY@@" + end + tail
+    require(private.digest_bytes(shell) == LEGACY_SHELL_SHA, "Unrecognized legacy library page.")
+    return shell.decode("utf-8")
 
 
 def existing_library(root, label):
@@ -99,18 +113,21 @@ def existing_library(root, label):
 def build(root, editorial, label, *, apply=False, verify=False):
     require(not (apply and verify), "Cannot write and verify an existing library in one operation.")
     root = Path(root).absolute()
+    legacy = False
     if verify:
         saved_page, saved_receipt = existing_library(root, label)
+        require(saved_receipt.stat().st_size < 65536, "Unexpected library receipt size.")
+        legacy = index.json_object(saved_receipt).get("format") == LEGACY_FORMAT
         target = saved_page.parent
     else:
         target = review.output_target(root, label)
-    data = index.build_data(root, index.read_editorial(root, editorial))
+    data = index.build_data(root, index.read_editorial(root, editorial), performance=not legacy)
     plans = {mode: show.pinned_json(root, spec["path"], spec["sha256"], mode)
              for mode, spec in data["visual_plans"].items()}
     stories = story_cues(data, plans)
     paths = {mode: show.asset(root, data["audio"][mode], mode) for mode in show.AUDIO_MODES}
     info = {
-        "format": FORMAT, "playlist_sha256": show.PLAYLIST_SHA, "stories": len(stories),
+        "format": LEGACY_FORMAT if legacy else FORMAT, "playlist_sha256": show.PLAYLIST_SHA, "stories": len(stories),
         "distinct_sources": len({s["source_story_id"] for s in stories}),
         "stories_with_places": sum(bool(s["places"]) for s in stories),
         "themes": len({t for s in stories for t in s["theme_slugs"]}),
@@ -132,11 +149,14 @@ def build(root, editorial, label, *, apply=False, verify=False):
             for story in stories:
                 story["waves"][mode] = waveform(audio, story["in_ms"], story["duration_ms"])
     require(all(review.stamp(p) == before for p, before in stamps.items()), "Audio changed during indexing.")
-    page = render_page({
+    model = {
         "format": index.FORMAT, "playlist_sha256": show.PLAYLIST_SHA, "themes": index.THEME_LABELS,
         "stories": stories, "tracks": tracks, "duration": data["show_duration_ms"],
         "gap": show.GAP_MS, "minimum": index.MIN_SET_MS, "maximum": index.MAX_SET_MS,
-    })
+    }
+    if not legacy:
+        model["maxMinutes"] = index.MAX_CURATED_MINUTES
+    page = render_page(model, legacy_shell(saved_page) if legacy else None)
     receipt = {**info, "page_sha256": private.digest_bytes(page), "page_bytes": len(page),
                "audio_sha256": data["audio_sha256"], "wav_rehashed": True, "local_files_written": 2}
     if verify:

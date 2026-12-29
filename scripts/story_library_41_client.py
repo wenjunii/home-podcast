@@ -1,7 +1,10 @@
 """Browser code for the no-server listening library. No external dependencies."""
 
+from scripts.story_library_41_curator import CURATOR
+
 LOGIC = r'''
 "use strict";
+''' + CURATOR + r'''
 
 function fold(text) {
   return text.normalize("NFKD").toLowerCase().replace(/\p{M}/gu, "")
@@ -55,15 +58,21 @@ function draftState(data, raw) {
     return s;
   });
   // Never restore file names, approval flags, notes or timing from imported JSON.
-  return {name: raw.sampler.title, saved: new Set(raw.bookmarks), selected};
+  const recipe = raw.sampler.suggestion === undefined ? null : checkRecipe(data, raw.sampler.suggestion);
+  if (recipe?.minutes !== raw.sampler.target_minutes) fail();
+  return {name: raw.sampler.title, saved: new Set(raw.bookmarks), selected, recipe};
 }
 
-function draftData(data, name, saved, selected, includeAssignments) {
+function draftData(data, name, saved, selected, includeAssignments, recipe = null) {
   const draft = {
     format: data.format, playlist_sha256: data.playlist_sha256, bookmarks: [...saved],
     sampler: {title: name.trim() || "My playlist", status: "awaiting cue-sheet review",
               cues: selected.map(s => ({id: s.id, program_note: s.title}))}
   };
+  if (recipe) {
+    draft.sampler.suggestion = checkRecipe(data, recipe);
+    draft.sampler.target_minutes = recipe.minutes;
+  }
   if (includeAssignments) {
     draft.stories = data.stories.map(({id, theme_slugs, source_job_digest, adaptation_digest}) =>
       ({id, theme_slugs, source_job_digest, adaptation_digest}));
@@ -86,7 +95,7 @@ const library = data.stories;
 const searchIndex = new Map(library.map(s => [s, searchable(s, data.themes)]));
 const key = "recovered-homes-library-v1:" + data.playlist_sha256;
 const narrow = () => matchMedia("(max-width: 900px)").matches;
-let saved = new Set(), selected = [], results = [], current = library[0];
+let saved = new Set(), selected = [], results = [], current = library[0], recipe = null;
 let savedOnly = false, follow = true, toastTimer, memoryOnly = false;
 let mode = "combined", visual = "balanced";
 let position = 0, active = -1, scene = -1, run = null;
@@ -446,7 +455,7 @@ function choose(id, callback) {
 // assignments so the offline review builder can independently re-check them.
 function persist() {
   try {
-    localStorage.setItem(key, JSON.stringify(draftData(data, get("set-name").value, saved, selected, false)));
+    localStorage.setItem(key, JSON.stringify(draftData(data, get("set-name").value, saved, selected, false, recipe)));
     memoryOnly = false;
   } catch {
     if (!memoryOnly) toast("Browser storage unavailable. Save a draft before closing.");
@@ -457,6 +466,7 @@ function restore(raw) {
   const state = draftState(data, raw);
   saved = state.saved;
   selected = state.selected;
+  recipe = state.recipe;
   get("set-name").value = state.name;
 }
 function updateSet() {
@@ -474,12 +484,15 @@ function updateSet() {
 }
 function queueView() {
   const total = setTime(selected, data.gap);
+  const maximum = recipe ? recipe.minutes * 60000 : data.maximum;
   get("set-total").textContent = selected.length + (selected.length === 1 ? " story" : " stories") +
     " · " + clock(total, true);
   get("set-status").textContent = !selected.length ? "Choose stories to build a set." :
     total < data.minimum ? clock(data.minimum - total, true) + " short of the 10-minute sampler minimum." :
-    total > data.maximum ? clock(total - data.maximum, true) + " over the 15-minute sampler maximum." :
-    "Within the 10–15 minute sampler range. Still a draft for review.";
+    total > maximum ? clock(total - maximum, true) + " over the " + maximum / 60000 + "-minute limit." :
+    "Within the 10–" + maximum / 60000 + " minute range. Ready for cue-sheet review.";
+  get("recipe-label").textContent = recipe ? "Starting mix: " + (data.themes[recipe.theme] || "All themes") +
+    " · " + recipe.minutes + " min · seed " + recipe.seed : "";
   get("start-set").disabled = !selected.length;
   const queue = get("queue");
   queue.replaceChildren(...selected.map((s, i) => {
@@ -517,7 +530,7 @@ function editSet() {
   if (get("drawer").open) queueView();
 }
 function saveDraft() {
-  const draft = draftData(data, get("set-name").value, saved, selected, true);
+  const draft = draftData(data, get("set-name").value, saved, selected, true, recipe);
   const blob = new Blob([JSON.stringify(draft, null, 2)], {type:"application/json"});
   const url = URL.createObjectURL(blob);
   const link = el("a");
@@ -542,8 +555,50 @@ async function loadDraft() {
   }
 }
 
+let proposed = [], suggestion = null;
+function previewMix() {
+  const theme = get("mix-theme").value, fill = get("mix-fill");
+  const minutes = get("minutes").valueAsNumber, seed = get("mix-seed").valueAsNumber;
+  const use = get("use-mix"), list = get("mix-list");
+  fill.disabled = !theme;
+  if (!theme) fill.checked = false;
+  for (const b of get("length-options").children) press(b, Number(b.textContent) === minutes);
+  use.disabled = true;
+  list.replaceChildren();
+  proposed = [];
+  suggestion = null;
+  if (!get("minutes").validity.valid || !get("mix-seed").validity.valid) {
+    get("mix-total").textContent = "Check the settings";
+    get("mix-detail").textContent = "Use 15–180 whole minutes and a seed from 0 to 999999999.";
+    return;
+  }
+  suggestion = {minutes, theme, seed, fill: fill.checked};
+  proposed = curate(data, suggestion);
+  const total = setTime(proposed, data.gap), spare = minutes * 60000 - total;
+  const matched = proposed.filter(s => s.theme_slugs.includes(theme)).length;
+  const summary = theme ? matched + " on theme · " + (proposed.length - matched) + " other" :
+    new Set(proposed.flatMap(s => s.theme_slugs)).size + " themes";
+  get("mix-total").textContent = proposed.length + (proposed.length === 1 ? " story" : " stories") +
+    " · " + clock(total, true);
+  get("mix-detail").textContent = summary + " · " + (spare ? clock(spare, true) + " unfilled" : "Exact fit") +
+    (total < data.minimum ? ". Listening only: rehearsal needs 10 minutes." : "");
+  use.disabled = !proposed.length;
+  let at = 0;
+  for (const story of proposed) {
+    const row = el("li", "flex");
+    const copy = rowLabel(story, false);
+    copy.querySelector(".ellipsis").textContent = story.theme_slugs.map(k => data.themes[k]).join(" · ");
+    row.append(el("span", "mono muted", clock(at)), copy, el("span", "mono", clock(story.duration_ms)));
+    list.append(row);
+    at += story.duration_ms + data.gap;
+  }
+  list.scrollTop = 0;
+}
+
 for (const [slug, name] of Object.entries(data.themes).sort((a,b) => a[1].localeCompare(b[1]))) {
   get("theme").add(new Option(name, slug));
+  const count = library.filter(s => s.theme_slugs.includes(slug)).length;
+  if (count) get("mix-theme").add(new Option(name + " (" + count + ")", slug));
 }
 for (const place of [...new Set(library.flatMap(s => s.places))].sort((a,b) => a.localeCompare(b))) {
   get("places").add(new Option(place, place));
@@ -586,6 +641,46 @@ get("mute").onclick = () => {
 };
 get("volume").oninput = () => { press(get("mute"), false); updateVolume(); };
 get("playlist").onclick = () => { queueView(); get("drawer").showModal(); };
+function freshSeed() {
+  return Math.floor(Math.random() * 1000000000);
+}
+function openCurator() {
+  get("minutes").max = data.maxMinutes;
+  get("minutes").value = recipe?.minutes ?? 15;
+  get("mix-theme").value = recipe?.theme ?? get("theme").value;
+  get("mix-fill").checked = recipe?.fill ?? false;
+  get("mix-seed").value = recipe?.seed ?? freshSeed();
+  get("mix-note").textContent = selected.length ?
+    "Using this mix replaces the current playlist. Save your draft first to keep it." :
+    "Preview only. You can reorder stories and save a private draft after choosing a mix.";
+  get("use-mix").textContent = selected.length ? "Replace playlist" : "Use this playlist";
+  previewMix();
+  get("curator").showModal();
+  get("mix-theme").focus();
+}
+get("curate").onclick = get("remix").onclick = openCurator;
+get("mix-close").onclick = () => get("curator").close();
+get("minutes").oninput = get("mix-seed").oninput = previewMix;
+get("mix-theme").onchange = get("mix-fill").onchange = previewMix;
+for (const b of get("length-options").children) b.onclick = () => {
+  get("minutes").value = b.textContent;
+  previewMix();
+};
+get("another").onclick = () => {
+  get("mix-seed").value = freshSeed();
+  previewMix();
+};
+get("use-mix").onclick = () => {
+  if (!suggestion || !proposed.length) return;
+  selected = proposed.slice();
+  recipe = suggestion;
+  get("set-name").value = (data.themes[recipe.theme] || "Recovered Homes") + " · " +
+    recipe.minutes + " min · " + recipe.seed;
+  get("curator").close();
+  editSet();
+  if (!get("drawer").open) get("playlist").click();
+  get("queue").scrollTop = 0;
+};
 get("close").onclick = () => get("drawer").close();
 get("set-name").oninput = persist;
 get("start-set").onclick = () => {
@@ -604,6 +699,7 @@ get("export").onclick = saveDraft;
 get("import").onclick = () => get("load-file").click();
 get("load-file").onchange = loadDraft;
 document.addEventListener("keydown", event => {
+  if (get("curator").open) return;
   if (event.ctrlKey || event.metaKey || event.altKey || get("drawer").open ||
       event.target.matches("input,select,textarea")) return;
   if (event.key === "/") { event.preventDefault(); browse(); }
