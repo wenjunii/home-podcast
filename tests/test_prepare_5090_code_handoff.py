@@ -467,6 +467,62 @@ class CodeHandoffTests(unittest.TestCase):
         self.assertIn(b"Never rename, apply or stage", guide)
         self.assertIn(f"| #40 | {result['target']} | None |".encode(), guide)
 
+    def test_merged_exhibition_rejects_candidates_even_with_ordinary_filenames(self):
+        patches = handoff.EXHIBITION_MERGED_PATCHES
+        self.assertEqual(patches[-1].merged, "127c7ff900f6c03fab66fc7a92511d09e7c56b07")
+        for slot, draft in ((4, handoff.PR38_CANDIDATE), (7, handoff.PR41_CANDIDATE)):
+            self.assertEqual(patches[slot].sha256, draft.sha256)
+            self.assertNotEqual(patches[slot].merged, draft.merged)
+            for wrong in (draft, replace(draft, filename=patches[slot].filename)):
+                selection = (*patches[:slot], wrong, *patches[slot + 1:])
+                with self.subTest(pr=draft.pr, name=wrong.filename), patch.object(
+                        handoff, "EXHIBITION_MERGED_PATCHES", selection):
+                    with self.assertRaisesRegex(preflight.PreparationError, "actual #38 and #41"):
+                        handoff.prepare(self.root, "unsafe", series="34-41-merged", apply=True)
+        self.assertFalse((self.root / "work").exists())
+
+    def test_merged_exhibition_needs_only_merged_history(self):
+        history = list(self.reviewed)
+        for pr in range(29, 42):
+            history.append(self.add_reviewed_patch(pr, history[-1].merged))
+        # This repository has no draft objects, prior bundles or #42 commit.
+        self.write("README.md", "Uncommitted sender notes.\n")
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        with patch.multiple(handoff, EXHIBITION_PREREQUISITES=tuple(history[:8]),
+                            EXHIBITION_MERGED_PATCHES=tuple(history[8:]),
+                            PR38_MERGED=history[12], PR41_MERGED=history[-1]):
+            preview = handoff.prepare(self.root, "final", series="34-41-merged")
+            self.assertFalse((self.root / "work").exists())
+            result = handoff.prepare(self.root, "final", series="34-41-merged", apply=True)
+            with self.assertRaisesRegex(preflight.PreparationError, "already exists"):
+                handoff.prepare(self.root, "final", series="34-41-merged", apply=True)
+
+        self.assertEqual(before, index.read_bytes())
+        self.assertEqual(preview["manifest_sha256"], result["manifest_sha256"])
+        self.assertEqual(result["format"], handoff.FORMAT)
+        self.assertEqual(result["series"], "34-41")
+        self.assertEqual(result["base"], history[7].merged)
+        self.assertEqual(result["target"], history[-1].merged)
+        self.assertNotIn("held_candidate", result)
+        self.assertEqual(result["optional_prerequisites"]["range"], "26-33")
+        self.assertEqual(result["optional_prerequisites"]["patches"][-1]["separate_bundle"],
+                         "5090-pr31-through-36-v1")
+        self.assertEqual(result["network_calls"], 0)
+        self.assertFalse(result["receiver_contacted"])
+        self.assertTrue(result["transfer_requires_fresh_user_authorization"])
+        output = self.root / result["bundle"]
+        self.assertEqual([r["pull_request"] for r in result["patches"]], list(range(34, 42)))
+        self.assertEqual(len(list(output.iterdir())), 10)
+        for i, (record, original) in enumerate(zip(result["patches"], history[8:]), 1):
+            self.assertEqual(record["file"], f"{i:02d}-pr{original.pr}.patch")
+            self.assertEqual((output / record["file"]).read_bytes(), self.patches[original.filename])
+        guide = (output / handoff.NOTE_NAME).read_bytes()
+        self.assertEqual(hashlib.sha256(guide).hexdigest(), result["guide_sha256"])
+        self.assertIn(f"| #40 | {history[-2].merged} | #41 only |".encode(), guide)
+        self.assertIn(f"| #41 | {history[-1].merged} | None |".encode(), guide)
+        self.assertIn(f"| #42 | {handoff.PR42_COMMIT} | None |".encode(), guide)
+
     def test_committed_blob_scan_checks_lines_omitted_from_diff(self):
         prefix = "sk" + "-" + "synthetic" * 4 + "\n" + "Unchanged fixture.\n" * 6
         self.write("README.md", prefix + "Before.\n")

@@ -73,75 +73,60 @@ files, comments and extra settings. Keep personal overrides outside the repo.
 
 #### Prepare the 5090 code handoff without syncing it
 
-On the 3080, use `34-41` to reproduce the private handoff prepared while
-[PR #41](https://github.com/wenjunii/home-podcast/pull/41) was open.
-**Seven merged patches (#34–#40) and one held reference (#41)** are
-included. This is code only, not a transfer or a 5090 playback upgrade.
+On the 3080, use **`34-41-merged`** for the finalized eight-update
+package. The shorter `34-41` command is a historical snapshot that still
+holds #41. The two commands are intentionally different.
+
+Preview the final package without creating any files in the project:
+
+```powershell
+py -3.10 -B -m scripts.prepare_5090_code_handoff --series 34-41-merged --label 5090-pr34-through-41-v2
+```
+
+Check that the target is the [#41 merge](https://github.com/wenjunii/home-podcast/pull/41)
+(`127c7ff`) and that the preview lists eight numbered `.patch` files, no
+`held_candidate`, and zero writes. The manifest identifies the range as
+`34-41`. Compare its SHA-256 with the original private receipt. To create
+another copy, repeat the command with `--apply` and an unused label. The
+ignored `work/cross-pc-prep-LABEL/` folder will contain those eight patches,
+`manifest.json` and `START-HERE.md`. Existing packages are never overwritten.
+
+The builder checks 51 committed file versions across 34 paths and replays
+the patches in temporary Git indexes from both #33 and #25. Only merged
+history is needed: no old packages, working edits or draft Git objects.
+Missing commits or mismatched contents stop the build without a fetch.
+
+The package includes 3080 sampler and rehearsal tools, the offline library
+and curator, exhibition player, backup and monitoring scripts, sender tools,
+tests, and the reviewed #38 project defaults. It verifies the exact #38
+`.gitignore` and two-line `.codex/config.toml` blobs. No private library,
+stories, audio, native projects, session logs, personal settings or
+credentials are supplied.
+
+**Wait for separate authorization before contacting the 5090.** Verify the
+manifest checksum and follow `START-HERE.md`. Check the receiver commit,
+tree and local edits before staging anything in a separate clean review
+worktree. At the exact #40 merge, only #41 is missing. At #41 or #42, none
+of these eight updates is missing. Before #33, use `optional_prerequisites`
+to identify the missing patches from `26-28`, `29-32` and `31-36`. Never
+stack overlapping packages. Preserve local README, AGENTS and Codex edits,
+the receiver show and its audio overlay. Do not run 3080 tools on the 5090.
+
+**Historical snapshots.** For the earlier #34–#41 candidate, use:
 
 ```powershell
 py -3.10 -B -m scripts.prepare_5090_code_handoff --series 34-41 --label 5090-pr34-through-41-candidate-v2
 ```
 
-The preview prints the manifest SHA-256 without creating a package. It
-requires the local merged history and the exact reviewed #41 branch commit
-`19c2ea9`. Missing or different Git objects stop the build without a fetch.
-It scans all 51 changed file versions across 34 paths, checks the reviewed
-#38 settings, and replays the changes in a temporary Git index from both
-#33 and #25. No old bundle, local settings or working files supply patches.
-
-Add `--apply` to the same command with an unused label to create a new
-ignored `work/cross-pc-prep-LABEL/` folder containing the seven patches,
-`08-pr41-curated-3080-exhibition.patch.hold`, `manifest.json` and
-`START-HERE.md`. Keep the checksum separately. Nothing is sent to the 5090.
-
-**Never rename, stage or apply the held file.** It contains the offline
-curator, exhibition player and backup/monitoring changes. Even after #41
-merges, this command reproduces the original snapshot ending at #40.
-Before including #41, check the merge against the recorded parent and
-tree and prepare a fresh merged package. If either differs, review again.
-
-Wait for separate authorization before inspecting or updating the receiver.
-At the exact #39 merge, only #40 is missing from the merged sequence;
-at #40, none is missing. Before #33, consult `optional_prerequisites` for
-the missing #26–#33 patches in the separate `26-28`, `29-32` and `31-36`
-packages. Do not stack overlapping updates. Follow `START-HERE.md` in a
-clean review worktree and preserve local edits and all 5090 playback assets.
-
-**Earlier merged snapshot (#32–#39).** To reproduce that package without
-any open-branch commits, start with a preview:
+That snapshot needs the original #41 branch commit `19c2ea9` and ends at
+#40 with #41 as a `.patch.hold` reference. Likewise, `32-38` holds #38
+and `30-34` holds #34. Never rename, stage or apply a held patch. For the
+previous eight actual merges (#32–#39), use:
 
 ```powershell
 py -3.10 -B -m scripts.prepare_5090_code_handoff --series 32-39 --label 5090-pr32-through-39-v2
 ```
 
-The preview prints the manifest checksum. It checks the pinned commits,
-file contents and patch hashes, then replays the patches in a temporary
-Git index. It uses only local merged history, not working files, old
-packages or draft commits. Missing history stops the build without a fetch.
-
-Add `--apply` with an unused label to write eight `.patch` files,
-`manifest.json` and `START-HERE.md` under the ignored
-`work/cross-pc-prep-LABEL/` folder. Neither mode contacts the receiver or
-overwrites an existing package.
-
-The patches contain sender tools, 3080 sampler and transition rehearsal
-builders, offline story library code, tests and the reviewed #38 project
-defaults. The builder verifies the exact Git contents of `.gitignore` and
-`.codex/config.toml` for #38. No private library, recordings, story data,
-TOEs, credentials or personal settings are included.
-
-**Wait for separate authorization before transfer or staging.** Verify the
-manifest checksum against the sender's result. Check the receiver commit,
-tree and local edits first. Stage only missing changes in a separate clean
-review worktree. At the exact #37 merge, only #38 and #39 are missing; at
-#38, only #39 is missing. For baselines before #31, the manifest lists the
-required earlier patches in the separate #26–#28 and #29–#32 packages.
-Do not stack overlapping packages or run 3080 builders on the 5090.
-Preserve receiver README, AGENTS and Codex settings, the show and audio overlay.
-
-**Historical snapshots:** `32-38` still ends at #37 with the draft of #38
-held separately. `30-34` similarly holds the original #34 draft. Never
-rename or apply a `.patch.hold` file. Use `32-39` for the actual merges.
 The `26-28` (default), `28-30`, `29-32` and `31-36` options are unchanged.
 
 For **only PR #26**, the original single-patch sender command still works:
