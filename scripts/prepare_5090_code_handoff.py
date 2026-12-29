@@ -23,7 +23,7 @@ NOTE_NAME = preflight.NOTE_NAME
 MANIFEST_NAME = "manifest.json"
 FORMAT = "recovered-homes-5090-code-handoff-v1"
 DEFERRED_FORMAT = "recovered-homes-5090-deferred-code-handoff-v1"
-SERIES = ("26-28", "28-30", "29-32", "30-34", "31-36", "32-38")
+SERIES = ("26-28", "28-30", "29-32", "30-34", "31-36", "32-38", "32-39")
 PR_SUMMARIES = {
     26: "3080-only .41 preflight",
     27: "preflight handoff helper",
@@ -188,8 +188,23 @@ PR38_CANDIDATE = ReviewedPatch(
     (("A", ".codex/config.toml"), ("M", ".gitignore"), ("M", "AGENTS.md"),
      ("M", "README.md"), ("M", "scripts/check_public_sync.py"), ("M", "tests/test_public_sync.py")),
 )
-# These two non-source paths are literal Git object names in the held diff
-# only. Never open a local .codex file or relax the general path policies.
+# The squash merge has the same reviewed bytes, but a different commit ID.
+# Rebuilding 32-39 needs only the merged history, not the old draft object.
+PR38_MERGED = replace(
+    PR38_CANDIDATE, merged="8dde54e71cf3b3b8d6a661714626b24f9592d261",
+    filename="07-pr38-astra-extra-high.patch",
+)
+ASTRA_MERGED_PATCHES = ASTRA_PATCHES + (
+    PR38_MERGED,
+    ReviewedPatch(
+        39, "76f340c19170fa32d7c3f866055d3504370d1b38",
+        "08-pr39-repeatable-pr32-through-38.patch",
+        "acf09fbf939e6063d69ec160e2e906f298f9b191af596ebd5d365ae9b5d4b807",
+        ASTRA_PATCHES[-1].changes,
+    ),
+)
+# Only the two reviewed #38 commits may supply these exact Git blobs.
+# Never open a local .codex file or relax the general path policies.
 PR38_BLOBS = {
     ".codex/config.toml": "2f8fb5467cb789a74030f66a622809c4a8b00d65ad56ed0dc5534acdfe24bc48",
     ".gitignore": "52c04d47f3225227fa96e8ac85fb9f29847cc2075ff6c4671556b351bd0cdcdb",
@@ -215,7 +230,7 @@ def verify_changed_blobs(root, commit, paths):
         header, raw_name = row.split(b"\t", 1)
         mode, kind, oid, size = header.split()
         name = raw_name.decode("utf-8", "strict")
-        pinned = PR38_BLOBS.get(name) if commit == PR38_CANDIDATE.merged else None
+        pinned = PR38_BLOBS.get(name) if commit in (PR38_CANDIDATE.merged, PR38_MERGED.merged) else None
         source = Path(name).suffix in {".py", ".md"} and check_public_sync.allowed_path(name)
         preflight.require(name in paths and name not in seen and (source or pinned is not None)
                           and mode in {b"100644", b"100755"} and kind == b"blob"
@@ -251,7 +266,8 @@ def checked_patches(root, *, base=None, reviewed_patches=None):
         )
         names = preflight.local_git(root, "diff", "--name-status", "--no-renames", "-z", base, result, "--")
         preflight.require(names == expected, "A reviewed commit has unexpected changed paths.")
-        paths = [name if reviewed == PR38_CANDIDATE and name in PR38_BLOBS else private.safe_name(name)
+        is_pr38 = reviewed in (PR38_CANDIDATE, PR38_MERGED)
+        paths = [name if is_pr38 and name in PR38_BLOBS else private.safe_name(name)
                  for _, name in reviewed.changes]
         preflight.local_git(root, "diff", "--check", base, result, "--", *paths)
         data = preflight.local_git(root, "diff", *preflight.DIFF_OPTIONS, base, result, "--", *paths)
@@ -550,6 +566,66 @@ rebinder or rehearsal on the 5090. Do not open TouchDesigner or start servers.
 """.encode("utf-8")
 
 
+def merged_astra_note(rows):
+    table = "\n".join(
+        f"| #{row['pull_request'] - 1} | `{row['base']}` | #{row['pull_request']} through #39 |"
+        for row in rows[:-1]
+    )
+    return f"""# Deferred 5090 handoff: merged PRs #32-#39
+
+Prepared locally on the 3080. **Wait for separate user authorization before
+any transfer, receiver inspection or staging.** This is a code handoff, not
+a show or media export. Nothing starts or installs automatically.
+
+- #32 and #34: 3080 sampler builders and isolated transition rehearsal.
+- #33, #35, #37 and #39: sender tools for reproducing earlier handoffs.
+- #36: offline .41 library code, verification and tests.
+- #38: GPT-6.3 Astra / Extra High project defaults and public-sync guards.
+  The only Codex settings included are the two reviewed project defaults.
+  Keep existing receiver overrides and never copy personal settings or keys.
+
+This snapshot uses all eight actual merges. Use its ordinary #38 patch, not
+the previous draft. Leave older packages intact. The historical command
+`--series 32-38` still reproduces the older held snapshot, not this package.
+
+## Only after authorization
+
+1. Compare the SHA-256 of `manifest.json` with the sender checksum supplied
+   separately. Verify `guide_sha256`, each patch name, hash, byte count,
+   base, change list and expected tree. Check the receiver commit, tree and
+   local edits before making changes. Use only the missing updates:
+
+| Already at | Exact commit | Missing PRs in order |
+| --- | --- | --- |
+{table}
+| #38 | `{rows[-1]['base']}` | #39 only |
+| #39 | `{rows[-1]['merged_commit']}` | None |
+
+For a baseline before #31, use `optional_prerequisites` to identify missing
+patches from the separate #26-#28 and #29-#32 packages. Do not stack
+overlapping packages. For other commits, including earlier patch replays
+or later merges, compare trees and scoped differences first. Stop on
+missing prerequisites, conflicts, unknown edits or any mismatch.
+
+2. Use only a separate clean review worktree at the verified baseline.
+   Check each selected patch with
+   `git apply --index --check --whitespace=error -- PATCH`. When authorized
+   to stage, repeat without `--check`. Compare `git write-tree` after each
+   patch to its `expected_tree`. Do not pull, reset or force changes.
+3. Run `git diff --cached --check` and
+   `py -3.10 -B -m scripts.check_public_sync` plus the focused fixture tests
+   for the handoff, public sync, story index, sampler and library. Report
+   results before committing, pushing or touching the live checkout.
+
+Preserve local README, AGENTS and `.codex/config.toml` edits, the 5090 .26
+show and approved audio overlay, .25 rollback, .27 MCP test and any newer
+projects. Do not run 3080 builders, verifiers or rebinders on the 5090.
+Do not open TouchDesigner, change renderer or MCP settings, start servers
+or models, or modify environments. No audio, TOEs, library HTML, private
+story data, model weights or credentials are included.
+""".encode("utf-8")
+
+
 def finish_bundle(relative, target, payloads, manifest, guide, *, apply):
     manifest["guide_sha256"] = hashlib.sha256(guide).hexdigest()
     receipt = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
@@ -639,11 +715,18 @@ def prepare(root, label, *, apply=False, series="26-28"):
         "28-30": (REVIEWED_PATCHES[:2], RECENT_PATCHES),
         "29-32": (REVIEWED_PATCHES, SAMPLER_PATCHES),
         "31-36": (LIBRARY_PREREQUISITES, LIBRARY_PATCHES),
+        "32-39": (ASTRA_PREREQUISITES, ASTRA_MERGED_PATCHES),
     }[series]
     if series == "31-36":
         preflight.require(tuple(p.pr for p in prefix + selection) == tuple(range(26, 37))
                           and len(selection) == 6 and all(p.filename.endswith(".patch") for p in selection),
                           "The library series needs five prerequisites and six merged patches.")
+    if series == "32-39":
+        preflight.require(tuple(p.pr for p in prefix) == tuple(range(26, 32))
+                          and tuple(p.pr for p in selection) == tuple(range(32, 40))
+                          and selection[-2] == PR38_MERGED
+                          and all(p.filename.endswith(".patch") for p in selection),
+                          "The 32-39 series requires eight merged patches, including the #38 merge.")
     base = prefix[-1].merged if prefix else BASE
     names = (*[p.filename for p in selection], NOTE_NAME, MANIFEST_NAME)
     root, relative, target = preflight.new_bundle_target(root, label, names)
@@ -666,18 +749,22 @@ def prepare(root, label, *, apply=False, series="26-28"):
     older = [record for record, _ in earlier]
 
     # Manifest key order is part of each previously issued SHA-256.
-    if series == "31-36":
+    if series in {"31-36", "32-39"}:
         for record in older:
             record["separate_bundle"] = ("5090-pr26-through-28-v1" if record["pull_request"] <= 28
                                          else "5090-pr29-through-32-v1")
-        verification["prerequisite_replay"] = "verified_26_through_30_with_successors"
+        last = prefix[-1].pr
+        verification["prerequisite_replay"] = f"verified_26_through_{last}_with_successors"
+        if series == "32-39":
+            verification["pr38_settings"] = "matched_reviewed_project_defaults_only"
+        guide = merged_astra_note if series == "32-39" else library_note
         manifest.update(
             transfer_requires_fresh_user_authorization=True,
             receiver_contacted=False, receiver_changes=0, native_changes=0, github_writes=0,
-            optional_prerequisites={"range": "26-30", "not_included": True, "patches": older},
+            optional_prerequisites={"range": f"26-{last}", "not_included": True, "patches": older},
             verification=verification,
         )
-        return finish_bundle(relative, target, payloads, manifest, library_note(patches), apply=apply)
+        return finish_bundle(relative, target, payloads, manifest, guide(patches), apply=apply)
 
     manifest.update(verification=verification, receiver_contacted=False, native_changes=0, github_writes=0)
     if older:

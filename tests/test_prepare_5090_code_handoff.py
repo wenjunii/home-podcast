@@ -299,12 +299,13 @@ class CodeHandoffTests(unittest.TestCase):
         changed = self.commit("Unapproved defaults")
         with self.assertRaises(preflight.PreparationError):
             handoff.verify_changed_blobs(self.root, changed, [name])
-        draft = replace(handoff.PR38_CANDIDATE, merged=changed)
-        with patch.object(handoff, "PR38_CANDIDATE", draft):
-            for path in (name, ".gitignore"):
-                with self.subTest(path=path), self.assertRaisesRegex(
-                        preflight.PreparationError, "Unreviewed PR #38 settings"):
-                    handoff.verify_changed_blobs(self.root, changed, [path])
+        for field in ("PR38_CANDIDATE", "PR38_MERGED"):
+            reviewed = replace(getattr(handoff, field), merged=changed)
+            with patch.object(handoff, field, reviewed):
+                for path in (name, ".gitignore"):
+                    with self.subTest(field=field, path=path), self.assertRaisesRegex(
+                            preflight.PreparationError, "Unreviewed PR #38 settings"):
+                        handoff.verify_changed_blobs(self.root, changed, [path])
 
     def test_astra_series_rehearses_the_candidate_but_ends_at_37(self):
         history = list(self.reviewed)
@@ -350,6 +351,58 @@ class CodeHandoffTests(unittest.TestCase):
         guide = (output / handoff.NOTE_NAME).read_bytes()
         self.assertEqual(hashlib.sha256(guide).hexdigest(), result["guide_sha256"])
         self.assertIn(b"Keep #38 held", guide)
+
+    def test_merged_astra_rejects_even_a_renamed_draft(self):
+        series = handoff.ASTRA_MERGED_PATCHES
+        self.assertEqual(series[-2].merged, "8dde54e71cf3b3b8d6a661714626b24f9592d261")
+        self.assertEqual(series[-1].merged, "76f340c19170fa32d7c3f866055d3504370d1b38")
+        renamed = replace(handoff.PR38_CANDIDATE, filename=series[-2].filename)
+        self.assertEqual(renamed.sha256, series[-2].sha256)
+        for draft in (handoff.PR38_CANDIDATE, renamed):
+            with patch.object(handoff, "ASTRA_MERGED_PATCHES", (*series[:-2], draft, series[-1])):
+                with self.assertRaisesRegex(preflight.PreparationError, "eight merged patches"):
+                    handoff.prepare(self.root, "wrong-head", series="32-39", apply=True)
+        self.assertFalse((self.root / "work").exists())
+
+    def test_merged_astra_uses_only_merged_history_and_committed_settings(self):
+        history = list(self.reviewed)
+        for pr in range(29, 38):
+            history.append(self.add_reviewed_patch(pr, history[-1].merged))
+        name = ".codex/config.toml"
+        self.write(name, 'model = "gpt-6.3-astra"\nmodel_reasoning_effort = "xhigh"\n')
+        head = self.commit("Merged defaults")
+        data = self.git("diff", *preflight.DIFF_OPTIONS, history[-1].merged, head, "--")
+        merged = replace(handoff.PR38_MERGED, merged=head, changes=(("A", name),),
+                         sha256=hashlib.sha256(data).hexdigest())
+        last = self.add_reviewed_patch(39, head)
+        selected = (*history[6:], merged, last)
+        self.write(name, "# Uncommitted local override.\n")
+        index = self.root / ".git" / "index"
+        before = index.read_bytes()
+        with patch.multiple(handoff, ASTRA_PREREQUISITES=tuple(history[:6]),
+                            PR38_MERGED=merged, ASTRA_MERGED_PATCHES=selected):
+            result = handoff.prepare(self.root, "merged", series="32-39", apply=True)
+        self.assertEqual(index.read_bytes(), before)
+        self.assertEqual(result["base"], history[5].merged)
+        self.assertEqual(result["target"], last.merged)
+        self.assertEqual([r["pull_request"] for r in result["patches"]], list(range(32, 40)))
+        self.assertEqual(result["patches"][-1]["base"], head)
+        self.assertNotIn("held_candidate", result)
+        self.assertEqual(result["optional_prerequisites"]["range"], "26-31")
+        self.assertTrue(result["optional_prerequisites"]["not_included"])
+        self.assertEqual(result["verification"]["code_blobs_scanned"], 15)
+        self.assertEqual(result["network_calls"], 0)
+        self.assertFalse(result["receiver_contacted"])
+        self.assertTrue(result["transfer_requires_fresh_user_authorization"])
+        output = self.root / result["bundle"]
+        self.assertEqual({f.name for f in output.iterdir()}, {
+            *(r.filename for r in selected), handoff.NOTE_NAME, handoff.MANIFEST_NAME,
+        })
+        self.assertEqual((output / merged.filename).read_bytes(), data)
+        guide = (output / handoff.NOTE_NAME).read_bytes()
+        self.assertEqual(hashlib.sha256(guide).hexdigest(), result["guide_sha256"])
+        self.assertIn(f"| #38 | `{head}` | #39 only |".encode(), guide)
+        self.assertIn(f"| #39 | `{last.merged}` | None |".encode(), guide)
 
     def test_committed_blob_scan_checks_lines_omitted_from_diff(self):
         prefix = "sk" + "-" + "synthetic" * 4 + "\n" + "Unchanged fixture.\n" * 6
