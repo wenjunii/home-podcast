@@ -48,7 +48,7 @@ def rehearsal_clock(data, captions):
     sampler = data["sampler"]
     require(sampler["status"] == "awaiting cue-sheet review"
             and 2 <= len(sampler["cues"]) <= show.STORIES
-            and index.MIN_SET_MS <= sampler["duration_ms"] <= index.MAX_SET_MS
+            and index.MIN_SET_MS <= sampler["duration_ms"] <= index.set_limit_ms(sampler)
             and sampler["gap_between_ms"] == show.GAP_MS and sampler["trailing_gap_ms"] == 0,
             "The saved draft and its gap policy are required.")
     caption_groups = {}

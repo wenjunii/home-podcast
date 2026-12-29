@@ -223,6 +223,55 @@ assert.equal(playing,false);
                 self.assertEqual(library.private.sha(page), changed["page_sha256"])
 
     @unittest.skipUnless(shutil.which("node"), "Node required for offline JavaScript unit tests")
+    def test_curator_exact_fit_duplicate_alternatives_and_seeded_roundtrip(self):
+        check = r"""
+const assert = require("node:assert/strict");
+const story = (id, ms, theme, source=id) => ({
+  id, title:id, source_story_id:source, duration_ms:ms, places:[], theme_slugs:[theme],
+  performance:{energy:"medium",intensity:45,pace:"measured"}, scenes:[{}], captions:[{text:"I remember."}]
+});
+const stories = [story("a",245000,"home","shared"),story("b",199000,"home","shared"),
+  story("c",199000,"home"),story("d",249000,"away"),story("e",250000,"away")];
+const data = {format:"test",playlist_sha256:"fixture",gap:1000,maximum:900000,maxMinutes:180,
+  themes:{home:"Home",away:"Away"},stories};
+const before = JSON.stringify(data);
+const base = {minutes:15,theme:"",seed:0,fill:false};
+const pick = curate(data, base);
+assert.equal(setTime(pick, data.gap),900000);
+assert.deepEqual(pick.map(s=>s.id).sort(),["b","c","d","e"]);
+assert.deepEqual(curate(data, base),pick);
+assert.equal(JSON.stringify(data),before);
+const theme = {...base,theme:"home"};
+const strict = curate(data, theme);
+assert.equal(setTime(strict,data.gap),445000);
+assert.ok(strict.every(s=>s.theme_slugs.includes("home")));
+const fill = curate(data,{...theme,fill:true});
+assert.equal(fill[0].theme_slugs[0],"home");
+assert.equal(fill.length,3);
+assert.equal(new Set(fill.map(s=>s.source_story_id)).size,3);
+assert.ok(setTime(fill,data.gap)<=900000);
+assert.deepEqual(curate({...data,stories:[]},base),[]);
+for (const edit of [{minutes:14},{minutes:181},{minutes:15.5},{theme:"toString"},
+                    {seed:-1},{seed:1.2},{seed:1000000000},{fill:1}]) {
+  assert.throws(()=>curate(data,{...base,...edit}));
+}
+const larger = {...data,stories:Array.from({length:30},(_,i)=>story("n"+i,119000,"home"))};
+const recipe = {...base,minutes:30,seed:35};
+const chosen = curate(larger,recipe);
+assert.equal(chosen.length,15);
+assert.notDeepEqual(curate(larger,{...recipe,seed:36}),chosen);
+const draft = draftData(larger,"Set",[],chosen,true,recipe);
+const reload = draftState(larger,JSON.parse(JSON.stringify(draft)));
+assert.equal(draft.sampler.status,"awaiting cue-sheet review");
+assert.equal(draft.sampler.target_minutes,30);
+assert.deepEqual(reload.recipe,recipe);
+assert.deepEqual(curate(larger,reload.recipe),reload.selected);
+draft.sampler.target_minutes=60;
+assert.throws(()=>draftState(larger,draft));
+"""
+        subprocess.run([shutil.which("node"), "-"], input=(LOGIC + check).encode(), check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "Node required for offline JavaScript unit tests")
     def test_search_cue_holds_and_private_draft_roundtrip(self):
         data, plans = fixture()
         conf = {
